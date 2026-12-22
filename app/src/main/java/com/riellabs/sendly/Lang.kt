@@ -53,7 +53,7 @@ object Lang {
         "What are you dropping?" to "Pilih file",
         "Photos & videos" to "Foto & video", "From your gallery" to "Dari galeri",
         "Files" to "File", "Documents, music, APKs, anything" to "Dokumen, musik, berkas APK, dan lainnya",
-        "Scan the code on their screen" to "Pindai kode di layar pengirim",
+        "Scan the code on their screen" to "Pindai kode pada layar pengirim",
         "Scan to catch" to "Pindai untuk menerima", "Scan to send to me" to "Pindai untuk mengirim ke saya",
         "Step 2: open the receive page" to "Langkah 2: buka halaman penerimaan",
         "Back to step 1" to "Kembali ke langkah 1",
@@ -217,5 +217,6 @@ object Lang {
         "The download page could not be opened." to "Halaman unduhan tidak dapat dibuka.",
         "This device has no folder picker." to "Perangkat ini tidak memiliki pemilih folder.",
         "No history yet." to "Belum ada riwayat.",
+        "\u2713 Sent" to "\u2713 Terkirim", "\u2715 Failed" to "\u2715 Gagal",
     )
 }
