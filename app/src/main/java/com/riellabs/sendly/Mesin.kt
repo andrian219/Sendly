@@ -18,6 +18,8 @@ import java.net.ServerSocket
 import java.net.Socket
 import kotlin.concurrent.thread
 
+private data class RencanaTerima(val nama: String, val ukuran: Long, val sebagian: File, val offset: Long)
+
 data class BerkasKirim(val nama: String, val ukuran: Long, val uri: Uri? = null, val jalur: String? = null)
 
 interface KabarTransfer {
@@ -257,8 +259,7 @@ class Mesin(private val ctx: Context) {
                     val barisJumlah = bacaBaris(masukMentah) ?: throw IOException("putus")
                     val jumlah = barisJumlah.removePrefix("JUMLAH ").trim().toInt()
                     folder.mkdirs()
-                    data class Rencana(val nama: String, val ukuran: Long, val sebagian: File, val offset: Long)
-                    val rencana = mutableListOf<Rencana>()
+                    val rencana = mutableListOf<RencanaTerima>()
                     for (i in 0 until jumlah) {
                         val header = bacaBaris(masukMentah) ?: throw IOException("putus")
                         if (!header.startsWith("FILE ")) throw IOException(header)
@@ -272,7 +273,7 @@ class Mesin(private val ctx: Context) {
                             meta.readText().trim().toLongOrNull() == ukuran &&
                             sebagian.length() in 0..ukuran
                         if (!cocok) { sebagian.delete(); meta.writeText(ukuran.toString()) }
-                        rencana.add(Rencana(nama, ukuran, sebagian, if (cocok) sebagian.length() else 0L))
+                        rencana.add(RencanaTerima(nama, ukuran, sebagian, if (cocok) sebagian.length() else 0L))
                     }
                     keluar.write("LANJUT " + rencana.joinToString(",") { it.offset.toString() } + "\n")
                     keluar.flush()
