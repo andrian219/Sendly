@@ -130,7 +130,8 @@ class MainActivity : Activity() {
         if (code != RESULT_OK || data == null) return
         when (r) {
             12 -> picked(data.clipData?.let { cd -> (0 until cd.itemCount).map { cd.getItemAt(it).uri } } ?: listOfNotNull(data.data), "party")
-            10, 11 -> picked(data.clipData?.let { cd -> (0 until cd.itemCount).map { cd.getItemAt(it).uri } } ?: listOfNotNull(data.data), afterPick)
+            10, 11 -> picked((selMedia.keys.toList() + selApps.map { Uri.fromFile(java.io.File(it)) } +
+                (data.clipData?.let { cd -> (0 until cd.itemCount).map { cd.getItemAt(it).uri } } ?: listOfNotNull(data.data))).distinct(), afterPick)
             30 -> data.getStringExtra("SCAN_RESULT")?.let { scanned(it) }
             40 -> data.data?.let { u -> try { Saver.setTree(this, u); say("Caught files now land in ${Saver.where(this)}.") } catch (_: Exception) { say("That folder won't let Sendly save there. Try another.") }; about() }
         }
@@ -178,7 +179,8 @@ class MainActivity : Activity() {
     private var selMedia = LinkedHashMap<Uri, Long>()
     private var pickTab = "file"
     private var pickDialog: android.app.Dialog? = null
-    private val thumbCache = HashMap<String, Bitmap>()
+    private val thumbCache = android.util.LruCache<String, Bitmap>(60)
+    private val thumbPool = java.util.concurrent.Executors.newFixedThreadPool(3)
     private fun tr(id: String, en: String) = if (Lang.id(this)) id else en
     private class MItem(val uri: Uri, val id: Long, val name: String, val size: Long, val dur: Long)
     private fun mediaPerm(video: Boolean) = when {
@@ -215,14 +217,14 @@ class MainActivity : Activity() {
     private fun thumbInto(iv: ImageView, it: MItem, video: Boolean) {
         val key = it.uri.toString(); iv.tag = key
         thumbCache[key]?.let { b -> iv.setImageBitmap(b); return }
-        Thread {
+        thumbPool.execute {
             val b = try {
                 if (Build.VERSION.SDK_INT >= 29) contentResolver.loadThumbnail(it.uri, android.util.Size(240, 240), null)
                 else if (video) @Suppress("DEPRECATION") MediaStore.Video.Thumbnails.getThumbnail(contentResolver, it.id, MediaStore.Video.Thumbnails.MINI_KIND, null)
                 else @Suppress("DEPRECATION") MediaStore.Images.Thumbnails.getThumbnail(contentResolver, it.id, MediaStore.Images.Thumbnails.MINI_KIND, null)
             } catch (_: Exception) { null }
-            if (b != null) { thumbCache[key] = b; runOnUiThread { if (iv.tag == key) iv.setImageBitmap(b) } }
-        }.start()
+            if (b != null) { thumbCache.put(key, b); runOnUiThread { if (iv.tag == key) iv.setImageBitmap(b) } }
+        }
     }
     private fun durText(ms: Long): String { val s = ms / 1000; return "%d:%02d".format(s / 60, s % 60) }
 
@@ -282,11 +284,20 @@ class MainActivity : Activity() {
                             addView(text(tr("Sendly memerlukan izin untuk menampilkan ${if (video) "video" else "foto"} Anda di dalam aplikasi. File hanya dikirim apabila Anda memilihnya.",
                                 "Sendly needs permission to show your ${if (video) "videos" else "photos"} inside the app. Files are sent only when you select them."),
                                 13f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(6), 0, dpi(14)) })
-                            addView(sheetBtn(tr("Berikan izin", "Grant permission"), true) {
-                                d.dismiss(); requestPermissions(arrayOf(mediaPerm(video)), 41)
+                            val asked = getSharedPreferences("perm", MODE_PRIVATE).getBoolean("mediaAsked", false)
+                            val permanent = asked && !shouldShowRequestPermissionRationale(mediaPerm(video))
+                            addView(sheetBtn(if (permanent) tr("Buka Pengaturan", "Open Settings") else tr("Berikan izin", "Grant permission"), true) {
+                                d.dismiss()
+                                if (permanent) startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                                else { getSharedPreferences("perm", MODE_PRIVATE).edit().putBoolean("mediaAsked", true).apply()
+                                    requestPermissions(arrayOf(mediaPerm(video)), 41) }
                             }, lin(MATCH, WRAP))
                         }, lp(-1, -2).apply { topMargin = dpi(8) })
                     } else {
+                        if (Build.VERSION.SDK_INT >= 34 && checkSelfPermission(mediaPerm(video)) != PackageManager.PERMISSION_GRANTED)
+                            content.addView(sheetBtn(tr("Ubah pilihan", "Change selection"), false) {
+                                d.dismiss(); requestPermissions(arrayOf("android.permission.READ_MEDIA_VISUAL_USER_SELECTED"), 41)
+                            }, lin(MATCH, WRAP).apply { topMargin = dpi(8) })
                         val items = mediaList(video)
                         if (items.isEmpty()) content.addView(text(tr(if (video) "Tidak ada video yang ditemukan." else "Tidak ada foto yang ditemukan.",
                             if (video) "No videos found." else "No photos found."), 14f, Pal.ink2)
@@ -303,8 +314,13 @@ class MainActivity : Activity() {
                                         background = round(if (on) Pal.dropCard else Pal.paleBlue, 12f); setPadding(dpi(2), dpi(2), dpi(2), dpi(2))
                                         val iv = ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
                                         addView(iv, FrameLayout.LayoutParams(-1, -1)); thumbInto(iv, m, false)
-                                        addView(checkBadge(on), FrameLayout.LayoutParams(dpi(24), dpi(24), Gravity.TOP or Gravity.END).apply { topMargin = dpi(5); marginEnd = dpi(5) })
-                                        setOnClickListener { if (on) selMedia.remove(m.uri) else selMedia[m.uri] = m.size; fill(); refreshFooter() }
+                                        val badge = checkBadge(on)
+                                        addView(badge, FrameLayout.LayoutParams(dpi(24), dpi(24), Gravity.TOP or Gravity.END).apply { topMargin = dpi(5); marginEnd = dpi(5) })
+                                        setOnClickListener {
+                                            val now = if (m.uri in selMedia) { selMedia.remove(m.uri); false } else { selMedia[m.uri] = m.size; true }
+                                            badge.text = if (now) "✓" else "○"; badge.background = round(if (now) Pal.dropCard else 0x66000000, 99f)
+                                            background = round(if (now) Pal.dropCard else Pal.paleBlue, 12f); refreshFooter()
+                                        }
                                     }
                                     r.addView(fr, LinearLayout.LayoutParams(cell, cell).apply { if (i > 0) marginStart = dpi(6) })
                                 }
@@ -322,10 +338,14 @@ class MainActivity : Activity() {
                                     addView(iv, lp(dpi(72), dpi(54)).apply { marginEnd = dpi(12) }); thumbInto(iv, m, true)
                                     addView(col(0, 0, 0, 0).apply {
                                         addView(text(m.name, 14f, Pal.navy, MED).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
-                                        addView(text("${durText(m.dur)} · ${mb(m.size)}", 12f, Pal.ink2))
+                                        addView(text(if (m.dur > 0) "${durText(m.dur)} · ${mb(m.size)}" else mb(m.size), 12f, Pal.ink2))
                                     }, LinearLayout.LayoutParams(0, -2, 1f))
-                                    addView(checkBadge(on), lp(dpi(24), dpi(24)))
-                                    setOnClickListener { if (on) selMedia.remove(m.uri) else selMedia[m.uri] = m.size; fill(); refreshFooter() }
+                                    val badge = checkBadge(on); addView(badge, lp(dpi(24), dpi(24)))
+                                    setOnClickListener {
+                                        val now = if (m.uri in selMedia) { selMedia.remove(m.uri); false } else { selMedia[m.uri] = m.size; true }
+                                        badge.text = if (now) "✓" else "○"; badge.background = round(if (now) Pal.dropCard else 0x66000000, 99f)
+                                        background = round(if (now) Pal.paleBlue else Pal.white, 16f, Pal.edge, 1f); refreshFooter()
+                                    }
                                 }, lp(-1, -2).apply { topMargin = dpi(8) })
                             }
                             content.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, dpi(380)))
@@ -365,6 +385,7 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ permissions and Wi-Fi
     private fun needPerms(then: () -> Unit) {
         val want = mutableListOf(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION)
+        if (Build.VERSION.SDK_INT < 29) want += Manifest.permission.WRITE_EXTERNAL_STORAGE
         if (Build.VERSION.SDK_INT >= 33) want += Manifest.permission.POST_NOTIFICATIONS
         val missing = want.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isEmpty()) { then(); return }
@@ -421,17 +442,25 @@ class MainActivity : Activity() {
         page.addView(top)
         updSlot = FrameLayout(this).also { page.addView(it, lp(-1, -2)) }; updStrip()
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-        page.addView(text(when { hour < 11 -> "Good morning"; hour < 15 -> "Good afternoon"; hour < 19 -> "Good evening"; else -> "Good night" }, 14f, Pal.ink2).apply { setPadding(0, dpi(20), 0, 0) })
-        page.addView(text("Send files quickly.", 24f, Pal.navy, HEAD))
-        page.addView(text("No limits, no hassle.", 14f, Pal.ink2))
+        page.addView(text(when { hour < 11 -> "Good morning"; hour < 15 -> "Good afternoon"; hour < 19 -> "Good evening"; else -> "Good night" }, 26f, Pal.navy, HEAD).apply { setPadding(0, dpi(20), 0, 0) })
+        page.addView(text("Send files quickly", 14f, Pal.ink2))
         val cards = row().apply { setPadding(0, dpi(18), 0, 0) }
         fun mainCard(title: String, sub: String, icon: String, filled: Boolean, go: () -> Unit) = col(16, 18, 16, 18).apply {
             isClickable = true; isFocusable = true; contentDescription = title
             background = round(if (filled) Pal.dropCard else Pal.white, 22f, if (filled) 0 else Pal.edge, 1f)
             foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33000000), null, round(Color.BLACK, 22f))
-            addView(Icon(context, icon, if (filled) Pal.WHITE else Pal.rust, 30), lp(dpi(34), dpi(34)))
+            minimumHeight = dpi(190)
+            addView(FrameLayout(context).apply {
+                background = round(if (filled) 0x33FFFFFF else Pal.paleBlue, 16f)
+                addView(Icon(context, icon, if (filled) Pal.WHITE else Pal.rust, 28), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            }, lp(dpi(52), dpi(52)))
             addView(text(title, 20f, if (filled) Pal.WHITE else Pal.navy, HEAD).apply { setPadding(0, dpi(12), 0, 0) })
             addView(text(sub, 12.5f, if (filled) 0xDDFFFFFF.toInt() else Pal.ink2))
+            addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
+            addView(text(if (filled) "Start sending" else "Start receiving", 13f, if (filled) Pal.rust else Pal.navy, HEAD).apply {
+                gravity = Gravity.CENTER; setPadding(dpi(12), dpi(9), dpi(12), dpi(9))
+                background = round(if (filled) Pal.WHITE else Pal.white, 99f, if (filled) 0 else Pal.edge, 1f)
+            }, lp(-1, -2).apply { topMargin = dpi(14) })
             setOnClickListener { go() }
         }
         val kirim = mainCard("Send", "Send files to another device", "plane", true) { pick("drop") }
@@ -445,10 +474,14 @@ class MainActivity : Activity() {
         headRow.addView(text("Recently sent", 16f, Pal.navy, HEAD), LinearLayout.LayoutParams(0, -2, 1f))
         headRow.addView(text("View all", 13f, Pal.rust, MED).apply { isClickable = true; setPadding(dpi(8), dpi(6), 0, dpi(6)); setOnClickListener { history() } })
         page.addView(headRow)
-        if (rec.length() == 0) page.addView(text("No history yet.", 13.5f, Pal.ink2))
-        else for (i in 0 until minOf(rec.length(), 3)) {
-            val e = rec.getJSONObject(i)
-            page.addView(fileRow(e.optString("l"), "from ${e.optString("f")} · ${mb(e.optLong("b"))}", null, -1f, "ok"))
+        val sent = (0 until rec.length()).map { rec.getJSONObject(it) }.filter { it.optString("d") == "out" }
+        if (sent.isEmpty()) page.addView(col(16, 22, 16, 22).apply {
+            gravity = Gravity.CENTER_HORIZONTAL; background = round(Pal.white, 20f, Pal.edge, 1f)
+            addView(text("No files yet", 16f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER })
+            addView(text("Files you send will appear here.", 13f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(4), 0, 0) })
+        }, lp(-1, -2))
+        else sent.take(3).forEach { e ->
+            page.addView(fileRow(e.optString("l"), mb(e.optLong("b")), null, -1f, if (e.optBoolean("ok", true)) "sent" else "fail"))
         }
         page.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
         page.addView(bottomNav("home"), lp(-1, -2).apply { topMargin = dpi(18) })
@@ -460,16 +493,16 @@ class MainActivity : Activity() {
             val on = key == active
             nav.addView(col(0, 6, 0, 6).apply {
                 gravity = Gravity.CENTER; isClickable = true; contentDescription = title; minimumWidth = 0
-                if (on) background = round(Pal.paleBlue, 16f)
-                addView(Icon(context, icon, if (on) Pal.rust else Pal.ink2, 21),
+                if (on) background = round(Pal.dropCard, 16f)
+                addView(Icon(context, icon, if (on) Pal.WHITE else Pal.ink2, 21),
                     lp(dpi(25), dpi(25)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-                addView(text(title, 11f, if (on) Pal.rust else Pal.ink2, MED).apply {
+                addView(text(title, 11f, if (on) Pal.WHITE else Pal.ink2, MED).apply {
                     gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER
                     maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
                     setPadding(0, dpi(3), 0, 0)
                 }, lp(-1, -2))
                 setOnClickListener { go() }
-            }, LinearLayout.LayoutParams(0, -2, 1f))
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(3); marginEnd = dpi(3) })
         }
         item("home", "Home", "home") { show("home") }
         item("history", "History", "clock") { history() }
@@ -490,7 +523,7 @@ class MainActivity : Activity() {
                 val e = rec.getJSONObject(i); val dir = e.optString("d", "in"); val ok = e.optBoolean("ok", true)
                 val pass = when (histFilter) { "sent" -> dir == "out"; "received" -> dir == "in"; "failed" -> !ok; else -> true }
                 if (!pass) continue; shown++
-                listBox.addView(fileRow(e.optString("l"), mb(e.optLong("b")), null, -1f, if (ok) "ok" else "fail"))
+                listBox.addView(fileRow(e.optString("l"), mb(e.optLong("b")), null, -1f, if (!ok) "fail" else if (dir == "out") "sent" else "received"))
             }
             if (shown == 0) listBox.addView(text("No history yet.", 13.5f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(16), 0, dpi(16)) })
         }
@@ -963,8 +996,8 @@ class MainActivity : Activity() {
         } else mid.addView(text(sub, 12f, Pal.ink2))
         r.addView(mid, LinearLayout.LayoutParams(0, -2, 1f))
         if (state != null) {
-            val chip = if (frac < 0) when (state) { "ok" -> "\u2713 Sent"; "fail" -> "\u2715 Failed"; else -> sub } else sub
-            r.addView(text(chip, 12f, if (state == "ok") Pal.green else if (state == "fail") Pal.rust else Pal.ink2, MED).apply {
+            val chip = if (frac < 0) when (state) { "sent", "ok" -> "\u2713 Sent"; "received" -> "\u2713 Received"; "fail" -> "\u2715 Failed"; else -> sub } else sub
+            r.addView(text(chip, 12f, if (state in listOf("ok", "sent", "received")) Pal.green else if (state == "fail") Pal.rust else Pal.ink2, MED).apply {
                 gravity = Gravity.CENTER; setPadding(dpi(10), dpi(4), dpi(10), dpi(4))
                 if (frac < 0) background = round(Pal.paleBlue, 99f)
             }, lp(-2, -2).apply { marginStart = dpi(10) })
