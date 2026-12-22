@@ -37,6 +37,7 @@ class Mesin(private val ctx: Context) {
     @Volatile var berhenti = false
     private var soketServer: ServerSocket? = null
     private var soketKlien: Socket? = null
+    private var serverWeb: ServerWeb? = null
 
     var namaSaya: String = Pref.nama(ctx)
     var saatPeers: ((List<WifiP2pDevice>) -> Unit)? = null
@@ -138,8 +139,24 @@ class Mesin(private val ctx: Context) {
         } catch (e: Exception) { galat(Teks["galatSambung"]) }
     }
 
+    // Info grup untuk penerima tanpa aplikasi: nama wifi + kata sandi grup.
+    @SuppressLint("MissingPermission")
+    fun infoGrup(cb: (String, String) -> Unit) {
+        try {
+            man.requestGroupInfo(kanal) { g ->
+                if (g != null) cb(g.networkName ?: "", g.passphrase ?: "")
+            }
+        } catch (e: Exception) { /* grup belum terbentuk */ }
+    }
+
+    fun mulaiWeb(berkas: List<BerkasKirim>, token: String) {
+        serverWeb?.berhenti()
+        serverWeb = ServerWeb(ctx, berkas, token).also { it.mulai() }
+    }
+
     fun putuskan() {
         berhenti = true
+        serverWeb?.berhenti(); serverWeb = null
         try { soketServer?.close() } catch (e: Exception) {}
         try { soketKlien?.close() } catch (e: Exception) {}
         try { man.removeGroup(kanal, null) } catch (e: Exception) {}
@@ -160,7 +177,7 @@ class Mesin(private val ctx: Context) {
                 val keluar = BufferedOutputStream(soket.getOutputStream())
                 val salam = masuk.readLine() ?: throw IOException("putus")
                 val bagian = salam.split(" ", limit = 3)
-                if (bagian.size < 2 || bagian[0] != "SENDLY1" || bagian[1] != kode) {
+                if (bagian.size < 2 || (bagian[0] != "SENDLY1" && bagian[0] != "SENDLY2") || bagian[1] != kode) {
                     keluar.write("SALAH\n".toByteArray()); keluar.flush()
                     kabar.galat(Teks["galatKode"]); return@thread
                 }
@@ -170,17 +187,36 @@ class Mesin(private val ctx: Context) {
                 val total = berkas.sumOf { it.ukuran }
                 var terkirim = 0L
                 val mulai = System.currentTimeMillis()
+                // Protokol 2: manifes dulu, penerima membalas offset lanjut per
+                // berkas (byte yang sudah ia punya dari sesi putus), pengirim
+                // melompati byte itu. Protokol 1 (1.00) tetap dilayani apa adanya.
+                var offset = List(berkas.size) { 0L }
                 keluar.write("JUMLAH ${berkas.size}\n".toByteArray())
+                if (bagian[0] == "SENDLY2") {
+                    for (b in berkas) keluar.write("FILE ${b.ukuran} ${b.nama}\n".toByteArray())
+                    keluar.flush()
+                    val jawab = bacaBaris(soket.getInputStream()) ?: throw IOException("putus")
+                    if (jawab.startsWith("LANJUT ")) {
+                        val daftar = jawab.removePrefix("LANJUT ").split(",").map { it.toLongOrNull() ?: 0L }
+                        offset = berkas.mapIndexed { i, b ->
+                            (daftar.getOrElse(i) { 0L }).coerceIn(0L, b.ukuran)
+                        }
+                        terkirim = offset.sum()
+                    }
+                }
                 val buf = ByteArray(65536)
-                for (b in berkas) {
+                for ((i, b) in berkas.withIndex()) {
                     if (berhenti) throw IOException("batal")
-                    keluar.write("FILE ${b.ukuran} ${b.nama}\n".toByteArray())
+                    if (bagian[0] == "SENDLY1") keluar.write("FILE ${b.ukuran} ${b.nama}\n".toByteArray())
+                    else keluar.write("DATA $i ${offset[i]}\n".toByteArray())
                     val sumber: InputStream = when {
                         b.uri != null -> ctx.contentResolver.openInputStream(b.uri) ?: throw IOException(b.nama)
                         b.jalur != null -> FileInputStream(b.jalur)
                         else -> throw IOException(b.nama)
                     }
                     sumber.use { ins ->
+                        var lewati = offset[i]
+                        while (lewati > 0) { val n = ins.skip(lewati); if (n <= 0) break; lewati -= n }
                         while (true) {
                             val n = ins.read(buf); if (n < 0) break
                             keluar.write(buf, 0, n); terkirim += n
@@ -188,6 +224,7 @@ class Mesin(private val ctx: Context) {
                             kabar.kemajuan(b.nama, terkirim, total, if (detik > 0) (terkirim / detik).toLong() else 0)
                         }
                     }
+                    keluar.flush()
                     kabar.berkasSelesai(b.nama, b.ukuran, "kirim", lawan)
                 }
                 keluar.write("SELESAI\n".toByteArray()); keluar.flush()
@@ -199,6 +236,9 @@ class Mesin(private val ctx: Context) {
     }
 
     // ---- Penerima: sambung ke group owner, kirim kode, terima berkas ----
+    // Berkas ditulis ke <nama>.part + <nama>.part.meta (ukuran asli). Bila
+    // putus, .part tertinggal; sambung ulang mengirim offset .part sebagai
+    // LANJUT dan pengirim melanjutkan dari byte terakhir, bukan dari nol.
     fun terimaBerkas(ipPemilik: String, kode: String, folder: File, kabar: KabarTransfer) {
         thread {
             var percobaan = 0
@@ -209,40 +249,64 @@ class Mesin(private val ctx: Context) {
                     soketKlien = soket
                     val keluar = BufferedWriter(OutputStreamWriter(soket.getOutputStream()))
                     val masukMentah = BufferedInputStream(soket.getInputStream())
-                    keluar.write("SENDLY1 $kode $namaSaya\n"); keluar.flush()
+                    keluar.write("SENDLY2 $kode $namaSaya\n"); keluar.flush()
                     val jawab = bacaBaris(masukMentah) ?: throw IOException("putus")
                     if (jawab == "SALAH") { kabar.galat(Teks["galatKode"]); return@thread }
                     if (jawab != "OK") throw IOException(jawab)
                     kabar.status(Teks["tersambung"])
                     val barisJumlah = bacaBaris(masukMentah) ?: throw IOException("putus")
                     val jumlah = barisJumlah.removePrefix("JUMLAH ").trim().toInt()
-                    // total belum diketahui sampai semua header dibaca; kemajuan per berkas
-                    var diterimaTotal = 0L
-                    val mulai = System.currentTimeMillis()
+                    folder.mkdirs()
+                    data class Rencana(val nama: String, val ukuran: Long, val sebagian: File, val offset: Long)
+                    val rencana = mutableListOf<Rencana>()
                     for (i in 0 until jumlah) {
-                        if (berhenti) throw IOException("batal")
                         val header = bacaBaris(masukMentah) ?: throw IOException("putus")
                         if (!header.startsWith("FILE ")) throw IOException(header)
                         val sisa = header.removePrefix("FILE ")
                         val sp = sisa.indexOf(' ')
                         val ukuran = sisa.substring(0, sp).toLong()
-                        var nama = sisa.substring(sp + 1).replace("/", "_")
-                        var tujuan = File(folder, nama)
-                        var k = 1
-                        while (tujuan.exists()) { tujuan = File(folder, "${nama.substringBeforeLast('.')} ($k).${nama.substringAfterLast('.', "")}"); k++ }
-                        folder.mkdirs()
-                        FileOutputStream(tujuan).use { fos ->
-                            var sisaByte = ukuran
+                        val nama = sisa.substring(sp + 1).replace("/", "_")
+                        val sebagian = File(folder, "$nama.part")
+                        val meta = File(folder, "$nama.part.meta")
+                        val cocok = sebagian.exists() && meta.exists() &&
+                            meta.readText().trim().toLongOrNull() == ukuran &&
+                            sebagian.length() in 0..ukuran
+                        if (!cocok) { sebagian.delete(); meta.writeText(ukuran.toString()) }
+                        rencana.add(Rencana(nama, ukuran, sebagian, if (cocok) sebagian.length() else 0L))
+                    }
+                    keluar.write("LANJUT " + rencana.joinToString(",") { it.offset.toString() } + "\n")
+                    keluar.flush()
+                    val total = rencana.sumOf { it.ukuran }
+                    var diterimaTotal = rencana.sumOf { it.offset }
+                    val mulai = System.currentTimeMillis()
+                    for ((i, r) in rencana.withIndex()) {
+                        if (berhenti) throw IOException("batal")
+                        val header = bacaBaris(masukMentah) ?: throw IOException("putus")
+                        if (!header.startsWith("DATA $i ")) throw IOException(header)
+                        FileOutputStream(r.sebagian, true).use { fos ->
+                            var sisaByte = r.ukuran - r.offset
                             val buf = ByteArray(65536)
                             while (sisaByte > 0) {
                                 val n = masukMentah.read(buf, 0, minOf(buf.size.toLong(), sisaByte).toInt())
                                 if (n < 0) throw IOException("putus di tengah")
                                 fos.write(buf, 0, n); sisaByte -= n; diterimaTotal += n
                                 val detik = (System.currentTimeMillis() - mulai) / 1000.0
-                                kabar.kemajuan(nama, diterimaTotal, -1, if (detik > 0) (diterimaTotal / detik).toLong() else 0)
+                                kabar.kemajuan(r.nama, diterimaTotal, total,
+                                    if (detik > 0) (diterimaTotal / detik).toLong() else 0)
                             }
+                            fos.flush()
                         }
-                        kabar.berkasSelesai(nama, ukuran, "terima", ipPemilik)
+                        var tujuan = File(folder, r.nama)
+                        var k = 1
+                        while (tujuan.exists()) {
+                            tujuan = File(folder, "${r.nama.substringBeforeLast('.')} ($k).${r.nama.substringAfterLast('.', "")}")
+                            k++
+                        }
+                        if (!r.sebagian.renameTo(tujuan)) {
+                            r.sebagian.copyTo(tujuan, overwrite = true); r.sebagian.delete()
+                        }
+                        File(folder, "${r.nama}.part.meta").delete()
+                        kabar.berkasSelesai(r.nama, r.ukuran, "terima", ipPemilik)
                     }
                     kabar.selesaiSemua(jumlah)
                     return@thread
