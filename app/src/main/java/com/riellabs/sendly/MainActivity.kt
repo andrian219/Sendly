@@ -175,21 +175,78 @@ class MainActivity : Activity() {
     }
 
     private var selApps = LinkedHashSet<String>()
+    private var selMedia = LinkedHashMap<Uri, Long>()
     private var pickTab = "file"
-    private fun pick(forWhat: String) {
-        afterPick = forWhat; selApps.clear()
-        val (d, v) = openSheet()
+    private var pickDialog: android.app.Dialog? = null
+    private val thumbCache = HashMap<String, Bitmap>()
+    private fun tr(id: String, en: String) = if (Lang.id(this)) id else en
+    private class MItem(val uri: Uri, val id: Long, val name: String, val size: Long, val dur: Long)
+    private fun mediaPerm(video: Boolean) = when {
+        Build.VERSION.SDK_INT >= 33 -> if (video) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_MEDIA_IMAGES
+        else -> Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    private fun mediaGranted(video: Boolean): Boolean {
+        if (checkSelfPermission(mediaPerm(video)) == PackageManager.PERMISSION_GRANTED) return true
+        // Android 14 partial access: user picked some photos/videos; query then returns only those.
+        return Build.VERSION.SDK_INT >= 34 && checkSelfPermission("android.permission.READ_MEDIA_VISUAL_USER_SELECTED") == PackageManager.PERMISSION_GRANTED
+    }
+    private fun mediaList(video: Boolean): List<MItem> {
+        val col = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val proj = mutableListOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE)
+        if (video && Build.VERSION.SDK_INT >= 29) proj += MediaStore.Video.Media.DURATION
+        val out = mutableListOf<MItem>()
+        try {
+            contentResolver.query(col, proj.toTypedArray(), null, null, MediaStore.MediaColumns.DATE_ADDED + " DESC")?.use { q ->
+                val iId = q.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val iName = q.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val iSize = q.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val iDur = if (video) q.getColumnIndex("duration") else -1
+                while (q.moveToNext() && out.size < 240) {
+                    val id = q.getLong(iId)
+                    out += MItem(android.content.ContentUris.withAppendedId(col, id), id,
+                        if (iName >= 0) q.getString(iName) ?: "file" else "file",
+                        if (iSize >= 0 && !q.isNull(iSize)) q.getLong(iSize) else 0L,
+                        if (iDur >= 0 && !q.isNull(iDur)) q.getLong(iDur) else 0L)
+                }
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+    private fun thumbInto(iv: ImageView, it: MItem, video: Boolean) {
+        val key = it.uri.toString(); iv.tag = key
+        thumbCache[key]?.let { b -> iv.setImageBitmap(b); return }
+        Thread {
+            val b = try {
+                if (Build.VERSION.SDK_INT >= 29) contentResolver.loadThumbnail(it.uri, android.util.Size(240, 240), null)
+                else if (video) @Suppress("DEPRECATION") MediaStore.Video.Thumbnails.getThumbnail(contentResolver, it.id, MediaStore.Video.Thumbnails.MINI_KIND, null)
+                else @Suppress("DEPRECATION") MediaStore.Images.Thumbnails.getThumbnail(contentResolver, it.id, MediaStore.Images.Thumbnails.MINI_KIND, null)
+            } catch (_: Exception) { null }
+            if (b != null) { thumbCache[key] = b; runOnUiThread { if (iv.tag == key) iv.setImageBitmap(b) } }
+        }.start()
+    }
+    private fun durText(ms: Long): String { val s = ms / 1000; return "%d:%02d".format(s / 60, s % 60) }
+
+    private fun pick(forWhat: String, fresh: Boolean = true) {
+        afterPick = forWhat; if (fresh) { selApps.clear(); selMedia.clear() }
+        val (d, v) = openSheet(); pickDialog = d
         v.addView(text("Select files", 20f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER }, lp(-1, -2))
         val tabs = row().apply { setPadding(0, dpi(14), 0, dpi(6)) }
         val content = col(0, 0, 0, 0)
         val footer = col(0, 0, 0, 0)
         fun refreshFooter() {
             footer.removeAllViews()
-            if (pickTab == "apps" && selApps.isNotEmpty()) {
-                val total = selApps.sumOf { try { java.io.File(it).length() } catch (_: Exception) { 0L } }
-                footer.addView(text("${selApps.size} selected · ${mb(total)}", 13f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(10), 0, 0) })
-                footer.addView(sheetBtn("Continue sending", true) { d.dismiss(); picked(selApps.map { Uri.fromFile(java.io.File(it)) }, afterPick) }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
+            val n = selApps.size + selMedia.size
+            if (n > 0) {
+                val total = selApps.sumOf { try { java.io.File(it).length() } catch (_: Exception) { 0L } } + selMedia.values.sum()
+                footer.addView(text(tr("$n dipilih · ${mb(total)}", "$n selected · ${mb(total)}"), 13f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(10), 0, 0) })
+                footer.addView(sheetBtn("Continue sending", true) {
+                    d.dismiss()
+                    picked(selMedia.keys.toList() + selApps.map { Uri.fromFile(java.io.File(it)) }, afterPick)
+                }, lin(MATCH, WRAP).apply { topMargin = dpi(10) })
             }
+        }
+        fun checkBadge(on: Boolean) = text(if (on) "✓" else "○", 14f, Pal.WHITE, HEAD).apply {
+            gravity = Gravity.CENTER; background = round(if (on) Pal.dropCard else 0x66000000, 99f)
         }
         fun fill() {
             content.removeAllViews()
@@ -216,26 +273,71 @@ class MainActivity : Activity() {
                     }
                     content.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, dpi(380)))
                 }
-                else -> {
-                    val (title, sub) = when (pickTab) {
-                        "photo" -> "Photos" to "Select photos from the gallery"
-                        "video" -> "Videos" to "Select videos from the gallery"
-                        else -> "Files" to "Documents, music, APK files, and more"
+                "photo", "video" -> {
+                    val video = pickTab == "video"
+                    if (!mediaGranted(video)) {
+                        content.addView(col(16, 22, 16, 22).apply {
+                            gravity = Gravity.CENTER_HORIZONTAL; background = round(Pal.paleBlue, 20f)
+                            addView(text(tr("Izinkan akses galeri", "Allow gallery access"), 17f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER })
+                            addView(text(tr("Sendly memerlukan izin untuk menampilkan ${if (video) "video" else "foto"} Anda di dalam aplikasi. File hanya dikirim apabila Anda memilihnya.",
+                                "Sendly needs permission to show your ${if (video) "videos" else "photos"} inside the app. Files are sent only when you select them."),
+                                13f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(6), 0, dpi(14)) })
+                            addView(sheetBtn(tr("Berikan izin", "Grant permission"), true) {
+                                d.dismiss(); requestPermissions(arrayOf(mediaPerm(video)), 41)
+                            }, lin(MATCH, WRAP))
+                        }, lp(-1, -2).apply { topMargin = dpi(8) })
+                    } else {
+                        val items = mediaList(video)
+                        if (items.isEmpty()) content.addView(text(tr(if (video) "Tidak ada video yang ditemukan." else "Tidak ada foto yang ditemukan.",
+                            if (video) "No videos found." else "No photos found."), 14f, Pal.ink2)
+                            .apply { gravity = Gravity.CENTER; setPadding(0, dpi(18), 0, dpi(18)) })
+                        else if (!video) {
+                            val grid = col(0, 0, 0, 0)
+                            val cell = (resources.displayMetrics.widthPixels - dpi(48) - dpi(12)) / 3
+                            items.chunked(3).forEach { chunk ->
+                                val r = row()
+                                chunk.forEachIndexed { i, it ->
+                                    val on = it.uri in selMedia
+                                    val fr = FrameLayout(this).apply {
+                                        isClickable = true; contentDescription = it.name
+                                        background = round(if (on) Pal.dropCard else Pal.paleBlue, 12f); setPadding(dpi(2), dpi(2), dpi(2), dpi(2))
+                                        val iv = ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+                                        addView(iv, FrameLayout.LayoutParams(-1, -1)); thumbInto(iv, it, false)
+                                        addView(checkBadge(on), FrameLayout.LayoutParams(dpi(24), dpi(24), Gravity.TOP or Gravity.END).apply { topMargin = dpi(5); marginEnd = dpi(5) })
+                                        setOnClickListener { if (on) selMedia.remove(it.uri) else selMedia[it.uri] = it.size; fill(); refreshFooter() }
+                                    }
+                                    r.addView(fr, LinearLayout.LayoutParams(cell, cell).apply { if (i > 0) marginStart = dpi(6) })
+                                }
+                                grid.addView(r, lp(-1, -2).apply { topMargin = dpi(6) })
+                            }
+                            content.addView(ScrollView(this).apply { addView(grid) }, LinearLayout.LayoutParams(-1, dpi(380)))
+                        } else {
+                            val list = col(0, 0, 0, 0)
+                            for (it in items) {
+                                val on = it.uri in selMedia
+                                list.addView(row().apply {
+                                    gravity = Gravity.CENTER_VERTICAL; background = round(if (on) Pal.paleBlue else Pal.white, 16f, Pal.edge, 1f)
+                                    setPadding(dpi(10), dpi(8), dpi(12), dpi(8)); isClickable = true; contentDescription = it.name
+                                    val iv = ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = round(Pal.paleBlue, 10f) }
+                                    addView(iv, lp(dpi(72), dpi(54)).apply { marginEnd = dpi(12) }); thumbInto(iv, it, true)
+                                    addView(col(0, 0, 0, 0).apply {
+                                        addView(text(it.name, 14f, Pal.navy, MED).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
+                                        addView(text("${durText(it.dur)} · ${mb(it.size)}", 12f, Pal.ink2))
+                                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                                    addView(checkBadge(on), lp(dpi(24), dpi(24)))
+                                    setOnClickListener { if (on) selMedia.remove(it.uri) else selMedia[it.uri] = it.size; fill(); refreshFooter() }
+                                }, lp(-1, -2).apply { topMargin = dpi(8) })
+                            }
+                            content.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, dpi(380)))
+                        }
                     }
+                }
+                else -> {
                     content.addView(col(16, 22, 16, 22).apply {
                         gravity = Gravity.CENTER_HORIZONTAL; background = round(Pal.paleBlue, 20f); isClickable = true
-                        addView(text(title, 17f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER })
-                        addView(text(sub, 13f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(4), 0, dpi(12)) })
-                        addView(sheetBtn("Select", true) {
-                            d.dismiss()
-                            when (pickTab) {
-                                "photo", "video" -> {
-                                    val mime = if (pickTab == "photo") "image/*" else "video/*"
-                                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = mime; addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) }, 10)
-                                }
-                                else -> files()
-                            }
-                        }, lin(MATCH, WRAP))
+                        addView(text("Files", 17f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER })
+                        addView(text("Documents, music, APK files, and more", 13f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(4), 0, dpi(12)) })
+                        addView(sheetBtn("Select", true) { d.dismiss(); files() }, lin(MATCH, WRAP))
                     }, lp(-1, -2).apply { topMargin = dpi(8) })
                 }
             }
@@ -246,7 +348,7 @@ class MainActivity : Activity() {
             tabs.addView(text(word, 13.5f, if (on) Pal.WHITE else Pal.navy, HEAD).apply {
                 gravity = Gravity.CENTER; setPadding(0, dpi(9), 0, dpi(9)); isClickable = true
                 background = round(if (on) Pal.dropCard else Pal.paleBlue, 99f)
-                setOnClickListener { pickTab = k; d.dismiss(); pick(forWhat) }
+                setOnClickListener { pickTab = k; d.dismiss(); pick(forWhat, false) }
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dpi(6) })
         }
         v.addView(tabs, lp(-1, -2)); v.addView(content, lp(-1, -2)); v.addView(footer, lp(-1, -2))
@@ -255,7 +357,7 @@ class MainActivity : Activity() {
     private fun files() = startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) }, 11)
 
     private fun scan() {
-        val o = ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Scan the code on their screen")
+        val o = ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt(Lang.t(this, "Scan the code on their screen"))
             .setBeepEnabled(false).setOrientationLocked(true).setCaptureActivity(Scan::class.java)
         startActivityForResult(o.createScanIntent(this), 30)
     }
@@ -269,6 +371,7 @@ class MainActivity : Activity() {
         afterPerms = then; requestPermissions(missing.toTypedArray(), 40)
     }
     override fun onRequestPermissionsResult(r: Int, p: Array<out String>, g: IntArray) {
+        if (r == 41) { pick(afterPick, false); return }
         if (r != 40) return
         val wifiPerm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
         if (checkSelfPermission(wifiPerm) == PackageManager.PERMISSION_GRANTED) afterPerms?.invoke()
@@ -352,7 +455,7 @@ class MainActivity : Activity() {
     }
 
     private fun bottomNav(active: String): View {
-        val nav = row().apply { background = round(Pal.white, 22f, Pal.edge, 1f); setPadding(dpi(6), dpi(8), dpi(6), dpi(8)); weightSum = 5f }
+        val nav = row().apply { background = round(Pal.white, 22f, Pal.edge, 1f); setPadding(dpi(6), dpi(8), dpi(6), dpi(8)); weightSum = 3f }
         fun item(key: String, title: String, icon: String, go: () -> Unit) {
             val on = key == active
             nav.addView(col(0, 6, 0, 6).apply {
@@ -368,11 +471,9 @@ class MainActivity : Activity() {
                 setOnClickListener { go() }
             }, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        item("home", "Home", "plane") { show("home") }
-        item("send", "Send", "plane") { pick("drop") }
-        item("receive", "Receive", "down") { show("catch") }
-        item("history", "History", "refresh") { history() }
-        item("settings", "Settings", "info") { about() }
+        item("home", "Home", "home") { show("home") }
+        item("history", "History", "clock") { history() }
+        item("settings", "Settings", "gear") { about() }
         return nav
     }
 
@@ -389,7 +490,7 @@ class MainActivity : Activity() {
                 val e = rec.getJSONObject(i); val dir = e.optString("d", "in"); val ok = e.optBoolean("ok", true)
                 val pass = when (histFilter) { "sent" -> dir == "out"; "received" -> dir == "in"; "failed" -> !ok; else -> true }
                 if (!pass) continue; shown++
-                listBox.addView(fileRow(e.optString("l"), "${if (dir == "out") "Sent" else "Received"} · ${mb(e.optLong("b"))}", null, -1f, if (ok) "ok" else "fail"))
+                listBox.addView(fileRow(e.optString("l"), mb(e.optLong("b")), null, -1f, if (ok) "ok" else "fail"))
             }
             if (shown == 0) listBox.addView(text("No history yet.", 13.5f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(16), 0, dpi(16)) })
         }
@@ -861,7 +962,13 @@ class MainActivity : Activity() {
             mid.addView(track, lp(-1, dpi(6)).apply { topMargin = dpi(6) })
         } else mid.addView(text(sub, 12f, Pal.ink2))
         r.addView(mid, LinearLayout.LayoutParams(0, -2, 1f))
-        if (state != null) r.addView(text(sub, 12f, if (state == "ok") Pal.green else if (state == "fail") Pal.rust else Pal.ink2, MED).apply { setPadding(dpi(10), 0, 0, 0) })
+        if (state != null) {
+            val chip = if (frac < 0) when (state) { "ok" -> "\u2713 Sent"; "fail" -> "\u2715 Failed"; else -> sub } else sub
+            r.addView(text(chip, 12f, if (state == "ok") Pal.green else if (state == "fail") Pal.rust else Pal.ink2, MED).apply {
+                gravity = Gravity.CENTER; setPadding(dpi(10), dpi(4), dpi(10), dpi(4))
+                if (frac < 0) background = round(Pal.paleBlue, 99f)
+            }, lp(-2, -2).apply { marginStart = dpi(10) })
+        }
         return r
     }
     /** A little coloured chip saying what kind of file it is */
