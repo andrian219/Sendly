@@ -11,11 +11,15 @@ import android.database.Cursor
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
+import android.provider.Settings
 import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
@@ -467,11 +471,8 @@ class MainActivity : Activity() {
         gambarUlang()
 
         if (!m.wifiMenyala()) { status.text = Teks["wifiMati"]; status.setTextColor(Color.RED); return }
-        m.namaPerangkatSaya { nama ->
-            namaP2pSaya = nama
-            isiQrAplikasi = "SENDLY1|$nama|$kodeKirim"
-            runOnUiThread { gambarUlang() }
-        }
+        if (!lokasiMenyala()) { status.text = Teks["lokasiMati"]; status.setTextColor(Color.RED) }
+        status.text = Teks["menungguGrup"]
         m.dengarkan()
         m.buatGrup { pesan -> runOnUiThread { status.text = pesan; status.setTextColor(Color.RED) } }
         // Nama wifi + kata sandi grup baru ada sesudah grup terbentuk.
@@ -479,13 +480,20 @@ class MainActivity : Activity() {
             repeat(30) {
                 if (mesin !== m) return@thread
                 m.infoGrup { ssid, sandi ->
-                    if (ssid.isNotEmpty()) {
+                    if (ssid.isNotEmpty() && sandi.isNotEmpty()) {
                         isiQrWifi = "WIFI:S:$ssid;T:WPA;P:$sandi;;"
-                        runOnUiThread { gambarUlang() }
+                        isiQrAplikasi = "SENDLY2|" + Uri.encode(ssid) + "|" + Uri.encode(sandi) + "|" + kodeKirim
+                        runOnUiThread {
+                            if (status.text == Teks["menungguGrup"]) status.text = Teks["menunggu"]
+                            gambarUlang()
+                        }
                     }
                 }
                 if (isiQrWifi.isNotEmpty()) return@thread
                 Thread.sleep(1000)
+            }
+            if (mesin === m && isiQrWifi.isEmpty()) runOnUiThread {
+                status.text = Teks["galatWifi"]; status.setTextColor(Color.RED)
             }
         }
         m.mulaiWeb(terpilih.toList(), tokenWeb)
@@ -513,7 +521,8 @@ class MainActivity : Activity() {
         pindai = PandangPindai(this) { hasil ->
             pindai?.berhenti()
             val p = hasil.split("|")
-            if (p.size == 3 && p[0] == "SENDLY1") sambungKePengirim(p[1], p[2])
+            if (p.size == 4 && p[0] == "SENDLY2") sambungKeGrup(Uri.decode(p[1]), Uri.decode(p[2]), p[3])
+            else if (p.size == 3 && p[0] == "SENDLY1") sambungKePengirim(p[1], p[2])
             else { Toast.makeText(this, Teks["galatKode"], Toast.LENGTH_SHORT).show(); layarKodeManual() }
         }
         akar.addView(pindai, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360)))
@@ -538,10 +547,19 @@ class MainActivity : Activity() {
         akar.addView(jarak(10)); akar.addView(status)
         val daftar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         akar.addView(jarak(8)); akar.addView(daftar)
+        val area = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        akar.addView(jarak(8)); akar.addView(area)
         setContentView(gulir(akar))
-        if (!m.wifiMenyala()) { status.text = Teks["wifiMati"]; status.setTextColor(Color.RED); return }
+        val masalah = masalahSiapCari(m)
+        if (masalah != null) {
+            status.text = masalah; status.setTextColor(Color.RED)
+            tombolMasalah(area, masalah) { layarKodeManual() }
+            return
+        }
+        var berhentiCari = false
         m.saatPeers = { peers ->
             runOnUiThread {
+                if (berhentiCari) return@runOnUiThread
                 daftar.removeAllViews()
                 peers.forEach { peer ->
                     daftar.addView(tombol(peer.deviceName ?: peer.deviceAddress, false) {
@@ -549,9 +567,20 @@ class MainActivity : Activity() {
                         if (kode.length != 6) {
                             Toast.makeText(this, Teks["kodeManual"], Toast.LENGTH_SHORT).show()
                         } else {
-                            status.text = Teks["mencari"]
-                            m.saatTersambung = { ip -> mulaiTerima(ip, kode) }
-                            m.sambungKe(peer) { pesan -> runOnUiThread { status.text = pesan; status.setTextColor(Color.RED) } }
+                            berhentiCari = true
+                            status.setTextColor(hijau)
+                            status.text = Teks["ditemukan"].format(peer.deviceName ?: peer.deviceAddress)
+                            var sudahTerima = false
+                            m.saatTersambung = { ip ->
+                                if (!sudahTerima && mesin === m) {
+                                    sudahTerima = true
+                                    runOnUiThread { status.text = Teks["tersambung"]; mulaiTerima(ip, kode) }
+                                }
+                            }
+                            m.sambungKe(peer) { pesan -> runOnUiThread {
+                                status.text = pesan; status.setTextColor(Color.RED)
+                                tombolMasalah(area, pesan) { layarKodeManual() }
+                            } }
                         }
                     })
                     daftar.addView(jarak(8))
@@ -559,7 +588,65 @@ class MainActivity : Activity() {
             }
         }
         m.dengarkan()
-        m.cariPerangkat { pesan -> runOnUiThread { status.text = pesan; status.setTextColor(Color.RED) } }
+        m.mintaPeers()
+        val penangan = Handler(Looper.getMainLooper())
+        val mulai = System.currentTimeMillis()
+        var gagalDitampil = false
+        fun putaranCari() {
+            if (mesin !== m || berhentiCari) return
+            if ((System.currentTimeMillis() - mulai) / 1000 >= BATAS_CARI_DETIK) {
+                if (daftar.childCount == 0) {
+                    status.text = Teks["tidakDitemukan"]; status.setTextColor(Color.RED)
+                    tombolMasalah(area, Teks["tidakDitemukan"]) { layarKodeManual() }
+                }
+                return
+            }
+            m.cariPerangkat { pesan -> runOnUiThread {
+                if (!gagalDitampil && !berhentiCari) {
+                    gagalDitampil = true
+                    status.text = pesan; status.setTextColor(Color.RED)
+                    tombolMasalah(area, pesan) { layarKodeManual() }
+                }
+            } }
+            m.mintaPeers()
+            penangan.postDelayed({ putaranCari() }, 5000)
+        }
+        putaranCari()
+    }
+
+    // Android < 13: discoverPeers hanya menemukan peer bila izin lokasi
+    // diberikan DAN layanan lokasi menyala. Tanpa cek ini penerima diam
+    // selamanya di "Mencari..." (bug uji Riel, penerima Android 8).
+    private fun lokasiMenyala(): Boolean {
+        if (Build.VERSION.SDK_INT >= 33) return true
+        return try {
+            val lm = getSystemService(LOCATION_SERVICE) as LocationManager
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        } catch (e: Exception) { true }
+    }
+    private fun masalahSiapCari(m: Mesin): String? = when {
+        !m.wifiMenyala() -> Teks["wifiMati"]
+        izinDiperlukan().isNotEmpty() -> Teks["izinKurang"]
+        !lokasiMenyala() -> Teks["lokasiMati"]
+        else -> null
+    }
+    private fun tombolMasalah(area: LinearLayout, masalah: String, cobaLagi: () -> Unit) {
+        area.removeAllViews()
+        if (masalah == Teks["izinKurang"]) {
+            area.addView(tombol(Teks["beriIzin"], true) { mintaIzin { cobaLagi() } })
+            area.addView(jarak(10))
+        }
+        if (masalah == Teks["lokasiMati"]) {
+            area.addView(tombol(Teks["bukaPengaturanLokasi"], true) {
+                try { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                catch (e: Exception) { /* pengaturan tidak tersedia */ }
+            })
+            area.addView(jarak(10))
+        }
+        area.addView(tombol(Teks["cobaLagi"], false) { cobaLagi() })
+        area.addView(jarak(10))
+        area.addView(tombol(Teks["kodeManual"], false) { mesin?.putuskan(); layarKodeManual() })
     }
 
     private fun sambungKePengirim(namaLawan: String, kode: String) {
@@ -568,22 +655,93 @@ class MainActivity : Activity() {
         akar.addView(kepala(Teks["terima"]) { m.putuskan(); layarBeranda() })
         val status = label(Teks["mencari"], 15f, false, hijau)
         akar.addView(jarak(16)); akar.addView(status)
+        val area = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        akar.addView(jarak(16)); akar.addView(area)
         setContentView(gulir(akar))
-        if (!m.wifiMenyala()) { status.text = Teks["wifiMati"]; status.setTextColor(Color.RED); return }
+        val masalah = masalahSiapCari(m)
+        if (masalah != null) {
+            status.text = masalah; status.setTextColor(Color.RED)
+            tombolMasalah(area, masalah) { sambungKePengirim(namaLawan, kode) }
+            return
+        }
         var sudahSambung = false
+        var sudahTerima = false
+        var gagal = false
+        val mulai = System.currentTimeMillis()
+        val penangan = Handler(Looper.getMainLooper())
+        fun detik() = ((System.currentTimeMillis() - mulai) / 1000).toInt()
+        fun tampilGagal(pesan: String) {
+            if (gagal || sudahTerima || mesin !== m) return
+            gagal = true
+            status.text = pesan; status.setTextColor(Color.RED)
+            tombolMasalah(area, pesan) { sambungKePengirim(namaLawan, kode) }
+        }
+        m.saatTersambung = { ip ->
+            if (!sudahTerima && mesin === m) {
+                sudahTerima = true
+                runOnUiThread { status.text = Teks["tersambung"]; mulaiTerima(ip, kode) }
+            }
+        }
         m.saatPeers = { peers ->
-            val target = peers.firstOrNull { it.deviceName == namaLawan }
-            if (target != null && !sudahSambung) {
-                sudahSambung = true
-                m.saatTersambung = { ip -> mulaiTerima(ip, kode) }
-                m.sambungKe(target) { pesan ->
-                    sudahSambung = false
-                    runOnUiThread { status.text = pesan; status.setTextColor(Color.RED) }
+            if (!sudahSambung && !gagal && mesin === m) {
+                val i = pilihPeer(peers.map { it.deviceName ?: "" }, namaLawan, detik())
+                if (i >= 0) {
+                    sudahSambung = true
+                    val target = peers[i]
+                    runOnUiThread {
+                        status.setTextColor(hijau)
+                        status.text = Teks["ditemukan"].format(target.deviceName ?: namaLawan)
+                    }
+                    m.sambungKe(target) { pesan ->
+                        sudahSambung = false
+                        runOnUiThread { tampilGagal(pesan) }
+                    }
                 }
             }
         }
         m.dengarkan()
-        m.cariPerangkat { pesan -> runOnUiThread { status.text = pesan; status.setTextColor(Color.RED) } }
+        m.mintaPeers()
+        // discoverPeers sekali jalan dan berhenti sendiri; ulangi berkala,
+        // beri batas 30 detik lalu tampilkan jalan keluar, jangan diam.
+        fun putaranCari() {
+            if (mesin !== m || sudahSambung || sudahTerima || gagal) return
+            if (detik() >= BATAS_CARI_DETIK) { tampilGagal(Teks["tidakDitemukan"]); return }
+            m.cariPerangkat { pesan -> runOnUiThread { tampilGagal(pesan) } }
+            m.mintaPeers()
+            penangan.postDelayed({ putaranCari() }, 5000)
+        }
+        putaranCari()
+    }
+
+
+    private fun sambungKeGrup(ssid: String, sandi: String, kode: String) {
+        val m = Mesin(this); mesin = m
+        val akar = kolom()
+        akar.addView(kepala(Teks["terima"]) { m.putuskan(); layarBeranda() })
+        val status = label(Teks["menyambungGrup"].format(ssid), 15f, false, hijau)
+        akar.addView(jarak(16)); akar.addView(status)
+        val area = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        akar.addView(jarak(16)); akar.addView(area)
+        setContentView(gulir(akar))
+        val masalah = masalahSiapCari(m)
+        if (masalah != null) {
+            status.text = masalah; status.setTextColor(Color.RED)
+            tombolMasalah(area, masalah) { sambungKeGrup(ssid, sandi, kode) }
+            return
+        }
+        var sudahTerima = false
+        m.sambungWifiGrup(ssid, sandi,
+            status = { pesan -> runOnUiThread { status.setTextColor(hijau); status.text = pesan } },
+            sukses = {
+                if (!sudahTerima && mesin === m) {
+                    sudahTerima = true
+                    runOnUiThread { status.text = Teks["tersambung"]; mulaiTerima("192.168.49.1", kode) }
+                }
+            },
+            galat = { pesan -> runOnUiThread {
+                status.text = pesan; status.setTextColor(Color.RED)
+                tombolMasalah(area, pesan) { sambungKeGrup(ssid, sandi, kode) }
+            } })
     }
 
     private fun mulaiTerima(ip: String, kode: String) {
