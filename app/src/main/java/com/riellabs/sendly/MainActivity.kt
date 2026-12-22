@@ -474,9 +474,22 @@ class MainActivity : Activity() {
         if (!lokasiMenyala()) { status.text = Teks["lokasiMati"]; status.setTextColor(Color.RED) }
         status.text = Teks["menungguGrup"]
         m.dengarkan()
-        m.buatGrup { pesan -> runOnUiThread { status.text = pesan; status.setTextColor(Color.RED) } }
+        if (Build.VERSION.SDK_INT >= 29) {
+            // Pola owo-drop: grup bernama sendiri band 2,4 GHz, QR hanya
+            // tampil sesudah grup + antarmuka p2p benar-benar siap.
+            m.buatGrupSendly(
+                siap = { ssid, sandi ->
+                    isiQrWifi = "WIFI:S:$ssid;T:WPA;P:$sandi;;"
+                    isiQrAplikasi = "SENDLY2|" + Uri.encode(ssid) + "|" + Uri.encode(sandi) + "|" + kodeKirim
+                    runOnUiThread { status.text = Teks["menunggu"]; gambarUlang() }
+                },
+                galat = { pesan -> runOnUiThread { status.text = pesan; status.setTextColor(Color.RED) } })
+        } else {
+            m.buatGrup { pesan -> runOnUiThread { status.text = pesan; status.setTextColor(Color.RED) } }
+        }
         // Nama wifi + kata sandi grup baru ada sesudah grup terbentuk.
         thread {
+            if (Build.VERSION.SDK_INT >= 29) return@thread
             repeat(30) {
                 if (mesin !== m) return@thread
                 m.infoGrup { ssid, sandi ->
@@ -499,7 +512,9 @@ class MainActivity : Activity() {
         m.mulaiWeb(terpilih.toList(), tokenWeb)
         catatSesiBelum("kirim", terpilih.size)
         val kabar = kabarTransfer(status, arahKirim = true)
-        m.layaniPengiriman(terpilih.toList(), kodeKirim, kabar)
+        m.layaniPengiriman(terpilih.toList(), kodeKirim, kabar) { pesan ->
+            runOnUiThread { status.setTextColor(hijau); status.text = pesan }
+        }
     }
     private var gambarUlangQr: (() -> Unit)? = null
 
@@ -732,10 +747,13 @@ class MainActivity : Activity() {
         var sudahTerima = false
         m.sambungWifiGrup(ssid, sandi,
             status = { pesan -> runOnUiThread { status.setTextColor(hijau); status.text = pesan } },
-            sukses = {
+            sukses = { kandidat ->
                 if (!sudahTerima && mesin === m) {
                     sudahTerima = true
-                    runOnUiThread { status.text = Teks["tersambung"]; mulaiTerima("192.168.49.1", kode) }
+                    runOnUiThread {
+                        status.text = Teks["menghubungiPengirim"].format(kandidat.first(), 1, kandidat.size * 3)
+                        mulaiTerima(kandidat, kode)
+                    }
                 }
             },
             galat = { pesan -> runOnUiThread {
@@ -744,16 +762,18 @@ class MainActivity : Activity() {
             } })
     }
 
-    private fun mulaiTerima(ip: String, kode: String) {
+    private fun mulaiTerima(ip: String, kode: String) = mulaiTerima(listOf(ip), kode)
+
+    private fun mulaiTerima(kandidat: List<String>, kode: String) {
         val m = mesin ?: return
         val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Sendly")
         val akar = kolom()
         akar.addView(kepala(Teks["menerima"]) { m.putuskan(); layarBeranda() })
-        val status = label(Teks["tersambung"], 15f, false, hijau)
+        val status = label(Teks["menghubungiPengirim"].format(kandidat.first(), 1, kandidat.size * 3), 15f, false, hijau)
         akar.addView(jarak(14)); akar.addView(status)
         setContentView(gulir(akar))
         catatSesiBelum("terima", 0)
-        m.terimaBerkas(ip, kode, folder, kabarTransfer(status, arahKirim = false))
+        m.terimaBerkas(kandidat, kode, folder, kabarTransfer(status, arahKirim = false))
     }
 
     // ---------- Kemajuan + selesai (dipakai kirim & terima) ----------
