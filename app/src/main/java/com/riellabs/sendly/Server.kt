@@ -143,7 +143,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
         val rm = range?.let { Regex("bytes=(\\d+)-(\\d*)").find(it) }
         val from = rm?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         val until = rm?.groupValues?.get(2)?.toLongOrNull()          // asked for a slice (Safari previews do this)
-        val pfd = c.contentResolver.openFileDescriptor(f.uri, "r") ?: return text(out, 404, "text/plain", "gone")
+        val pfd = try { c.contentResolver.openFileDescriptor(f.uri, "r") } catch (_: Exception) { null } ?: return text(out, 404, "text/plain", "gone")
         pfd.use {
             val size = if (f.size >= 0) f.size else pfd.statSize
             val fin = FileInputStream(pfd.fileDescriptor)
@@ -156,7 +156,11 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
             head.append("Connection: close\r\n\r\n")
             out.write(head.toString().toByteArray())
             val x = Hub.Xfer(f.name, size, who, false).also { x -> x.done = from; Hub.xfers += x; Hub.changed() }
-            try { pump(fin, out, x, if (size >= 0) last - from + 1 else Long.MAX_VALUE); out.flush(); x.state = "ok" } catch (e: Exception) { x.state = "fail"; throw e }
+            try { pump(fin, out, x, if (size >= 0) last - from + 1 else Long.MAX_VALUE); out.flush(); x.state = "ok"
+                if (from == 0L && until == null) Stats.addLanded(c, f.name, who, x.done, 0, "out", true)
+            } catch (e: Exception) { x.state = "fail"
+                if (from == 0L && until == null) Stats.addLanded(c, f.name, who, x.done, 0, "out", false)
+                throw e }
             finally { Stats.moved(c, x.done - from); Hub.changed() }   // what we send counts as data saved too
         }
     }
@@ -192,8 +196,8 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
                 c.contentResolver.openInputStream(it.uri)?.use { s -> pump(s, z, x) }
                 z.closeEntry()
             }
-            z.finish(); out.flush(); x.state = "ok"
-        } catch (e: Exception) { x.state = "fail" } finally { Stats.moved(c, x.done); Hub.changed() }
+            z.finish(); out.flush(); x.state = "ok"; Stats.addLanded(c, x.name, who, x.done, 0, "out", true)
+        } catch (e: Exception) { x.state = "fail"; Stats.addLanded(c, x.name, who, x.done, 0, "out", false) } finally { Stats.moved(c, x.done); Hub.changed() }
     }
 
     private fun apk(out: OutputStream) {
