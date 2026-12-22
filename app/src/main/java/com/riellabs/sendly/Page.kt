@@ -34,7 +34,7 @@ main{padding:16px;max-width:560px;margin:0 auto;display:flex;flex-direction:colu
 <label class="up" id="upl"><b id="upt">Kirim balik sesuatu</b><small>Pilih foto atau file dari perangkat ini</small>
 <input id="u" type="file" multiple hidden><div class="bar" id="bar" hidden><i id="bi"></i></div></label>
 <div id="st"></div>
-<div class="app" id="app" hidden><div style="flex:1"><b>Pakai Android?</b> Ambil Sendly di sini, tanpa internet. Lebih cepat pakai aplikasi. <small>(Android 8 ke atas)</small></div><a href="/sendly.apk">Ambil aplikasi</a></div>
+<div class="app" id="app" hidden><div style="flex:1"><b>Menggunakan Android?</b> Unduh Sendly di sini tanpa internet. Pengiriman melalui aplikasi lebih cepat. <small>(Android 8 ke atas)</small></div><a href="/sendly.apk">Unduh aplikasi</a></div>
 <div class="foot">Langsung dari <span class="dev">HP</span> di sebelahmu. Tanpa internet.</div>
 </main>
 <script>
@@ -47,15 +47,15 @@ function setup(kind){   // the same page comes from a phone or from a computer (
   const m=/Android (\d+)/.exec(navigator.userAgent); if(!m) return;
   const a=${'$'}('app');
   if(+m[1]<8) a.innerHTML='<div style="flex:1"><b>HP-mu klasik!</b> Sendly butuh Android 8 ke atas, tapi tenang: halaman ini bisa semuanya.</div>';
-  else if(kind==='pc') a.innerHTML='<div style="flex:1"><b>Pakai Android?</b> Ambil Sendly, gratis tanpa iklan. Lebih cepat pakai aplikasi. <small>(Android 8 ke atas)</small></div><a href="/sendly.apk">Ambil aplikasi</a>';
+  else if(kind==='pc') a.innerHTML='<div style="flex:1"><b>Menggunakan Android?</b> Unduh Sendly, gratis dan tanpa iklan. Pengiriman melalui aplikasi lebih cepat. <small>(Android 8 ke atas)</small></div><a href="/sendly.apk">Unduh aplikasi</a>';
   a.hidden=false;
 }
 let isParty=false;
 function party(j){
   isParty=true; const a=j.album||[]; const n=a.length;
-  ${'$'}('hi').innerHTML='<b>'+esc(j.party||'Kirim rame-rame')+'</b> · Kirim rame-rame<br>'+n+' foto sejauh ini. Tambahkan punyamu, ambil punya semua orang. Tanpa data.';
-  ${'$'}('upt').textContent='Tambahkan punyaku'; ${'$'}('u').accept='image/*,video/*';
-  if(n){ ${'$'}('all').hidden=false; ${'$'}('all').href='/album.zip'; ${'$'}('all').textContent='Ambil semua '+n+' ('+sz(a.reduce((s,p)=>s+Math.max(0,p.size),0))+')'; }
+  ${'$'}('hi').innerHTML='<b>'+esc(j.party||'Kirim grup')+'</b> · Kirim grup<br>'+n+' foto telah terkumpul. Silakan tambahkan foto Anda dan unduh foto seluruh peserta. Tanpa kuota data.';
+  ${'$'}('upt').textContent='Tambahkan foto saya'; ${'$'}('u').accept='image/*,video/*';
+  if(n){ ${'$'}('all').hidden=false; ${'$'}('all').href='/album.zip'; ${'$'}('all').textContent='Unduh semua '+n+' ('+sz(a.reduce((s,p)=>s+Math.max(0,p.size),0))+')'; }
   const by={}; a.forEach(p=>by[p.from]=(by[p.from]||0)+1);
   ${'$'}('who').hidden=!n; ${'$'}('who').innerHTML=Object.keys(by).map(k=>'<span>'+esc(k)+' · '+by[k]+'</span>').join('');
   const g=${'$'}('grid'); g.hidden=!n;
