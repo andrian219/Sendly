@@ -28,7 +28,7 @@ object Teks {
         "tema" to "Tema", "gelap" to "Gelap", "terang" to "Terang", "sistem" to "Ikuti sistem",
         "bahasa" to "Bahasa", "namaPerangkat" to "Nama perangkat",
         "folderSimpan" to "Folder simpan", "tentang" to "Tentang Sendly",
-        "tentangIsi" to "Sendly 1.00 — kirim file antar HP lewat Wi-Fi Direct, tanpa internet, tanpa iklan, tanpa akun. Buatan Riel Labs.",
+        "tentangIsi" to "Sendly 1.01 — kirim file antar HP lewat Wi-Fi Direct, tanpa internet, tanpa iklan, tanpa akun. Penerima tanpa aplikasi bisa unduh lewat peramban, kiriman putus bisa dilanjutkan. Buatan Riel Labs.",
         "izinJudul" to "Izin yang dibutuhkan",
         "izinIsi" to "Wi-Fi Direct butuh izin perangkat terdekat (di Android lama: lokasi) supaya HP bisa menemukan HP lawan. Kamera hanya untuk memindai QR. Sendly tidak melacak lokasi dan tidak mengirim data ke internet.",
         "beriIzin" to "Beri izin", "cobaLagi" to "Coba lagi",
@@ -42,7 +42,11 @@ object Teks {
         "memuat" to "Memuat…", "hapusRiwayat" to "Hapus riwayat",
         "pilihDulu" to "Centang dulu file yang mau dikirim.",
         "perangkatLawan" to "Perangkat lawan", "ketukSambung" to "Ketuk untuk menyambung, lalu masukkan kode dari HP pengirim.",
-        "wifiMati" to "Wi-Fi mati. Nyalakan Wi-Fi dulu, Sendly tidak butuh internet."
+        "wifiMati" to "Wi-Fi mati. Nyalakan Wi-Fi dulu, Sendly tidak butuh internet.",
+        "tabAplikasiQr" to "Aplikasi Sendly", "tabTanpaAplikasi" to "Tanpa aplikasi",
+        "tanpaAplikasiPetunjuk" to "Penerima memindai QR ini dengan kamera HP-nya untuk menyambung wifi, lalu membuka alamat di bawah di peramban.",
+        "belumSelesai" to "Kiriman belum selesai", "lanjutkan" to "Lanjutkan",
+        "nFile" to "%d file"
     )
     private val en = mapOf(
         "slogan" to "Send files without internet, without ads.",
@@ -66,7 +70,7 @@ object Teks {
         "tema" to "Theme", "gelap" to "Dark", "terang" to "Light", "sistem" to "Follow system",
         "bahasa" to "Language", "namaPerangkat" to "Device name",
         "folderSimpan" to "Save folder", "tentang" to "About Sendly",
-        "tentangIsi" to "Sendly 1.00 — send files between phones over Wi-Fi Direct, no internet, no ads, no account. Made by Riel Labs.",
+        "tentangIsi" to "Sendly 1.01 — send files between phones over Wi-Fi Direct, no internet, no ads, no account. Receivers without the app can download in a browser, and interrupted transfers resume. Made by Riel Labs.",
         "izinJudul" to "Permissions needed",
         "izinIsi" to "Wi-Fi Direct needs the nearby-devices permission (location on older Android) so phones can find each other. Camera is only for scanning QR. Sendly does not track location or send data to the internet.",
         "beriIzin" to "Grant permission", "cobaLagi" to "Try again",
@@ -80,7 +84,11 @@ object Teks {
         "memuat" to "Loading…", "hapusRiwayat" to "Clear history",
         "pilihDulu" to "Select the files to send first.",
         "perangkatLawan" to "Other device", "ketukSambung" to "Tap to connect, then enter the code from the sender phone.",
-        "wifiMati" to "Wi-Fi is off. Turn Wi-Fi on first; Sendly needs no internet."
+        "wifiMati" to "Wi-Fi is off. Turn Wi-Fi on first; Sendly needs no internet.",
+        "tabAplikasiQr" to "Sendly app", "tabTanpaAplikasi" to "Without the app",
+        "tanpaAplikasiPetunjuk" to "The receiver scans this QR with their phone camera to join the Wi-Fi, then opens the address below in a browser.",
+        "belumSelesai" to "Transfer not finished", "lanjutkan" to "Resume",
+        "nFile" to "%d files"
     )
     operator fun get(k: String): String = (if (bahasa == "en") en else id)[k] ?: id[k] ?: k
 }
