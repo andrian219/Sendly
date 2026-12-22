@@ -50,7 +50,7 @@ object Pal {
             sky = 0xFFFFFFFF.toInt(); skyMid = 0xFFF2F7F3.toInt(); sunset = 0xFFEAF7EF.toInt()
             navy = NAVY; ink2 = INK2; white = WHITE; rust = RUST; brown = 0xFF14532D.toInt()
             track = 0xFFDCE9E0.toInt(); paleBlue = 0xFFEFF8F2.toInt(); palePeach = 0xFFE2F5E9.toInt(); glass = 0xD9FFFFFF.toInt()
-            dropCard = 0xFF16A34A.toInt(); edge = 0x00FFFFFF
+            dropCard = 0xFF16A34A.toInt(); edge = 0xFFDCE9E0.toInt()
         } else {
             sky = 0xFF0B100D.toInt(); skyMid = 0xFF101713.toInt(); sunset = 0xFF14201A.toInt()
             navy = 0xFFEAF7EF.toInt(); ink2 = 0xFFA9C8B4.toInt(); white = 0xFF16241C.toInt(); rust = 0xFF22C55E.toInt(); brown = 0xFF86EFAC.toInt()
