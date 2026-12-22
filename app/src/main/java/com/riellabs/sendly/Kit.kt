@@ -110,10 +110,6 @@ object Kit {
             trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.rust and 0x66FFFFFF, Pal.track))
             setOnCheckedChangeListener { _, on -> Updater.setAuto(a, on) } }, lin(WRAP, WRAP))
         box.addView(updRow, lin(MATCH, WRAP))
-        box.addView(a.label("Sendly ${Updater.current(a)} · Riel Labs · Foundation: owo-drop (GPL-3.0)", 11.5f, Pal.ink2).apply {
-            gravity = Gravity.CENTER; setPadding(0, a.dpi(20), 0, 0); isClickable = true
-            setOnClickListener { try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/andrian219/Sendly"))) } catch (_: Exception) {} }
-        }, lin(MATCH, WRAP))
         dlg.show()
     }
 
