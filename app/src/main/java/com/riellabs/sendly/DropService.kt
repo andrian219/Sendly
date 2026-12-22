@@ -169,6 +169,8 @@ class DropService : Service() {
             val msg = try { Catcher.send(this, join?.network, items, Hub.peerName) { stopping } } catch (e: Exception) { "That didn't go through. Stay close and try again." }
             val bytes = Hub.xfers.filter { it.state == "ok" }.sumOf { it.done }
             Stats.moved(this, bytes)
+            val okN = Hub.xfers.count { !it.incoming && it.state == "ok" }
+            if (items.isNotEmpty()) Stats.addLanded(this, label(items.size, items[0].name, items[0].mime), Hub.peerName, bytes, 0, "out", okN == items.size)
             Hub.status = "sent:$msg"; Hub.changed()
             main.post { leaveJoin() }
         }.start()
