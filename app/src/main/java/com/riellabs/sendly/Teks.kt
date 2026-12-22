@@ -1,0 +1,100 @@
+package com.riellabs.sendly
+
+import android.content.Context
+import android.content.SharedPreferences
+
+// Teks dua bahasa: Indonesia bawaan, Inggris pilihan (pengaturan).
+object Teks {
+    var bahasa: String = "id"
+    private val id = mapOf(
+        "slogan" to "Kirim file tanpa internet, tanpa iklan.",
+        "kirim" to "Kirim", "terima" to "Terima",
+        "kirimSub" to "Pilih file, tampilkan QR", "terimaSub" to "Pindai QR pengirim",
+        "riwayat" to "Riwayat", "pengaturan" to "Pengaturan",
+        "terakhir" to "Terakhir", "belumAda" to "Belum ada kiriman.",
+        "pilihFile" to "Pilih file", "dipilih" to "dipilih",
+        "tabFile" to "File", "tabFoto" to "Foto", "tabVideo" to "Video", "tabAplikasi" to "Aplikasi",
+        "kirimN" to "Kirim %d file", "tambahFile" to "Tambah dari penyimpanan",
+        "qrKirim" to "QR kirim", "tunjukkan" to "Tunjukkan kode ini ke penerima",
+        "menunggu" to "Menunggu penerima…", "batalkan" to "Batalkan", "batal" to "Batal",
+        "atauKode" to "Atau sebutkan kode ini ke penerima:",
+        "pindai" to "Pindai", "arahkan" to "Arahkan ke QR pengirim",
+        "kodeManual" to "Masukkan kode 6 angka", "sambung" to "Sambung",
+        "mencari" to "Mencari perangkat Sendly di sekitar…",
+        "mengirim" to "Mengirim", "menerima" to "Menerima",
+        "selesai" to "Selesai", "terkirim" to "%d file terkirim", "diterima" to "%d file diterima",
+        "kirimLain" to "Kirim file lain", "antrean" to "Antrean",
+        "kecepatan" to "Kecepatan", "sisaWaktu" to "Sisa waktu",
+        "tema" to "Tema", "gelap" to "Gelap", "terang" to "Terang", "sistem" to "Ikuti sistem",
+        "bahasa" to "Bahasa", "namaPerangkat" to "Nama perangkat",
+        "folderSimpan" to "Folder simpan", "tentang" to "Tentang Sendly",
+        "tentangIsi" to "Sendly 1.00 — kirim file antar HP lewat Wi-Fi Direct, tanpa internet, tanpa iklan, tanpa akun. Buatan Riel Labs.",
+        "izinJudul" to "Izin yang dibutuhkan",
+        "izinIsi" to "Wi-Fi Direct butuh izin perangkat terdekat (di Android lama: lokasi) supaya HP bisa menemukan HP lawan. Kamera hanya untuk memindai QR. Sendly tidak melacak lokasi dan tidak mengirim data ke internet.",
+        "beriIzin" to "Beri izin", "cobaLagi" to "Coba lagi",
+        "galatWifi" to "Wi-Fi Direct tidak bisa dimulai. Pastikan Wi-Fi menyala, lalu coba lagi.",
+        "galatSambung" to "Gagal menyambung ke perangkat lawan. Dekatkan kedua HP, pastikan aplikasi Sendly terbuka di keduanya, lalu coba lagi.",
+        "galatKode" to "Kode salah. Periksa kode 6 angka di HP pengirim.",
+        "tersambung" to "Tersambung, mulai mengirim…",
+        "dari" to "dari", "ke" to "ke",
+        "tanpaInternet" to "Tanpa internet", "tanpaIklan" to "Tanpa iklan", "cepatAman" to "Cepat & aman",
+        "simpan" to "Simpan", "kosong" to "Tidak ada berkas di sini.",
+        "memuat" to "Memuat…", "hapusRiwayat" to "Hapus riwayat",
+        "pilihDulu" to "Centang dulu file yang mau dikirim.",
+        "perangkatLawan" to "Perangkat lawan", "ketukSambung" to "Ketuk untuk menyambung, lalu masukkan kode dari HP pengirim.",
+        "wifiMati" to "Wi-Fi mati. Nyalakan Wi-Fi dulu, Sendly tidak butuh internet."
+    )
+    private val en = mapOf(
+        "slogan" to "Send files without internet, without ads.",
+        "kirim" to "Send", "terima" to "Receive",
+        "kirimSub" to "Pick files, show the QR", "terimaSub" to "Scan the sender QR",
+        "riwayat" to "History", "pengaturan" to "Settings",
+        "terakhir" to "Recent", "belumAda" to "No transfers yet.",
+        "pilihFile" to "Pick files", "dipilih" to "selected",
+        "tabFile" to "Files", "tabFoto" to "Photos", "tabVideo" to "Videos", "tabAplikasi" to "Apps",
+        "kirimN" to "Send %d files", "tambahFile" to "Add from storage",
+        "qrKirim" to "Send QR", "tunjukkan" to "Show this code to the receiver",
+        "menunggu" to "Waiting for receiver…", "batalkan" to "Cancel", "batal" to "Cancel",
+        "atauKode" to "Or tell the receiver this code:",
+        "pindai" to "Scan", "arahkan" to "Point at the sender QR",
+        "kodeManual" to "Enter the 6-digit code", "sambung" to "Connect",
+        "mencari" to "Looking for Sendly devices nearby…",
+        "mengirim" to "Sending", "menerima" to "Receiving",
+        "selesai" to "Done", "terkirim" to "%d files sent", "diterima" to "%d files received",
+        "kirimLain" to "Send more files", "antrean" to "Queue",
+        "kecepatan" to "Speed", "sisaWaktu" to "Time left",
+        "tema" to "Theme", "gelap" to "Dark", "terang" to "Light", "sistem" to "Follow system",
+        "bahasa" to "Language", "namaPerangkat" to "Device name",
+        "folderSimpan" to "Save folder", "tentang" to "About Sendly",
+        "tentangIsi" to "Sendly 1.00 — send files between phones over Wi-Fi Direct, no internet, no ads, no account. Made by Riel Labs.",
+        "izinJudul" to "Permissions needed",
+        "izinIsi" to "Wi-Fi Direct needs the nearby-devices permission (location on older Android) so phones can find each other. Camera is only for scanning QR. Sendly does not track location or send data to the internet.",
+        "beriIzin" to "Grant permission", "cobaLagi" to "Try again",
+        "galatWifi" to "Wi-Fi Direct could not start. Make sure Wi-Fi is on, then try again.",
+        "galatSambung" to "Could not connect to the other device. Bring the phones closer, keep Sendly open on both, then try again.",
+        "galatKode" to "Wrong code. Check the 6-digit code on the sender phone.",
+        "tersambung" to "Connected, starting transfer…",
+        "dari" to "from", "ke" to "to",
+        "tanpaInternet" to "No internet", "tanpaIklan" to "No ads", "cepatAman" to "Fast & safe",
+        "simpan" to "Save", "kosong" to "Nothing here.",
+        "memuat" to "Loading…", "hapusRiwayat" to "Clear history",
+        "pilihDulu" to "Select the files to send first.",
+        "perangkatLawan" to "Other device", "ketukSambung" to "Tap to connect, then enter the code from the sender phone.",
+        "wifiMati" to "Wi-Fi is off. Turn Wi-Fi on first; Sendly needs no internet."
+    )
+    operator fun get(k: String): String = (if (bahasa == "en") en else id)[k] ?: id[k] ?: k
+}
+
+object Pref {
+    fun buka(c: Context): SharedPreferences = c.getSharedPreferences("sendly", Context.MODE_PRIVATE)
+    fun tema(c: Context) = buka(c).getString("tema", "sistem") ?: "sistem"
+    fun bahasa(c: Context) = buka(c).getString("bahasa", "id") ?: "id"
+    fun nama(c: Context) = buka(c).getString("nama", android.os.Build.MODEL) ?: android.os.Build.MODEL
+}
+
+fun formatUkuran(b: Long): String = when {
+    b < 1024 -> "$b B"
+    b < 1024 * 1024 -> String.format("%.0f KB", b / 1024.0)
+    b < 1024L * 1024 * 1024 -> String.format("%.1f MB", b / 1048576.0)
+    else -> String.format("%.2f GB", b / 1073741824.0)
+}
