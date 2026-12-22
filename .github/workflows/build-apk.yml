@@ -25,9 +25,11 @@ jobs:
             rm -f /tmp/signing.pem
           fi
       - name: Compile APK
-        env:
-          KEYSTORE_TETAP: ${{ github.workspace }}/fixed.keystore
-        run: gradle assembleDebug --no-daemon
+        run: |
+          if [ -f "$GITHUB_WORKSPACE/fixed.keystore" ]; then
+            export KEYSTORE_TETAP="$GITHUB_WORKSPACE/fixed.keystore"
+          fi
+          gradle assembleDebug --no-daemon
       - name: Siapkan nama APK
         run: cp app/build/outputs/apk/debug/app-debug.apk Sendly-${{ github.ref_name }}.apk
       - uses: actions/upload-artifact@v4
