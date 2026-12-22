@@ -18,7 +18,7 @@ Sendly adalah aplikasi kirim file seperti SHAREit dan ShareMe, tanpa iklan. Peng
 ## Fitur
 
 - Kirim file, foto, video, dan aplikasi terpasang (APK)
-- Sambungan kode QR dengan kode cadangan 6 angka
+- Sambungan kode QR (pengirim membuka jaringan Wi-Fi Direct sendiri)
 - Tema gelap, terang, dan ikuti sistem
 - Bahasa Indonesia bawaan, Inggris tersedia
 - Riwayat kiriman, tampilan kecepatan dan sisa waktu
@@ -32,7 +32,7 @@ Rilis APK diterbitkan di [halaman Releases](https://github.com/andrian219/Sendly
 
 ## Membangun
 
-Kotlin, satu modul, arm64. Bangun dengan Gradle (`gradle assembleDebug`) atau skrip `rakit.sh` yang disertakan. Pustaka kode QR adalah ZXing (Apache-2.0), disertakan di `libs/`.
+Kotlin, satu modul, arm64. Bangun dengan Gradle (`gradle assembleDebug`). Pemindaian QR memakai ZXing (Apache-2.0).
 
 ## Lisensi
 
@@ -42,4 +42,4 @@ GPL-3.0. Lihat [LICENSE](LICENSE).
 
 <p align="center"><a href="https://trakteer.id/riel283"><img src="https://trakteer.id/images/mix/navbar-logo.png" width="160" alt="Dukung di Trakteer"></a></p>
 
-Kredit fondasi: sistem sambungan diadaptasi dari [owo-drop](https://github.com/StarScientist7/owo-drop) (GPL-3.0) untuk Android 10+ dan pola hotspot [SHAREthem](https://github.com/Sriharia/SHAREthem) (Apache-2.0) untuk penerima Android 8-9.
+Kredit fondasi: Sendly dibangun di atas [owo-drop](https://github.com/StarScientist7/owo-drop) karya StarScientist7 (GPL-3.0), ditambah dukungan Android 8-9 (sambung grup Wi-Fi cara lama) serta nama, logo, warna, dan UI Indonesia/Inggris khas Sendly. Pelacak statistik dan updater fondasi dicabut: tanpa pelacakan.

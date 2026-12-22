@@ -1,0 +1,8 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Sendly: white paper plane with speed trail on green -->
+    <path android:pathData="M84,24 L28,50 L48,58 Z" android:fillColor="#FFFFFF"/>
+    <path android:pathData="M84,24 L48,58 L58,80 Z" android:fillColor="#D9F2E2"/>
+    <path android:pathData="M48,58 L52,70 L58,62 Z" android:fillColor="#A7E8BC"/>
+    <path android:pathData="M20,66 L36,60 M18,76 L34,70 M24,86 L38,79" android:strokeColor="#FFFFFF" android:strokeWidth="3.5" android:strokeLineCap="round"/>
+</vector>

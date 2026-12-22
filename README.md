@@ -18,7 +18,7 @@ Sendly is a file-sharing app in the spirit of SHAREit and ShareMe, without the a
 ## Features
 
 - Send files, photos, videos, and installed apps (APK)
-- QR code connection with a 6-digit fallback code
+- QR code connection (the sender opens its own Wi-Fi Direct network)
 - Dark, light, and follow-system themes
 - Indonesian by default, English available
 - Transfer history, speed and time-left display
@@ -32,7 +32,7 @@ APK releases are published on the [Releases page](https://github.com/andrian219/
 
 ## Building
 
-Kotlin, single module, arm64. Build with Gradle (`gradle assembleDebug`) or the included `rakit.sh` script. The QR code library is ZXing (Apache-2.0), bundled in `libs/`.
+Kotlin, single module, arm64. Build with Gradle (`gradle assembleDebug`). QR scanning uses ZXing (Apache-2.0).
 
 ## Licence
 
@@ -42,4 +42,4 @@ GPL-3.0. See [LICENSE](LICENSE).
 
 <p align="center"><a href="https://trakteer.id/riel283"><img src="https://trakteer.id/images/mix/navbar-logo.png" width="160" alt="Support on Trakteer"></a></p>
 
-Foundation credit: the connection system is adapted from [owo-drop](https://github.com/StarScientist7/owo-drop) (GPL-3.0) for Android 10+ and the [SHAREthem](https://github.com/Sriharia/SHAREthem) hotspot pattern (Apache-2.0) for Android 8-9 receivers.
+Foundation credit: Sendly is built on [owo-drop](https://github.com/StarScientist7/owo-drop) by StarScientist7 (GPL-3.0), with Android 8-9 support added (legacy Wi-Fi group join) and Sendly's own name, logo, colours, and Indonesian/English UI. The foundation's statistics tracker and self-updater are removed: no tracking.

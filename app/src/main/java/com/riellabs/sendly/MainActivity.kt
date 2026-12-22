@@ -2,904 +2,861 @@ package com.riellabs.sendly
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.content.res.Configuration
-import android.database.Cursor
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.location.LocationManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
-import android.os.Handler
-import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
-import android.provider.OpenableColumns
+import android.telephony.TelephonyManager
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.*
-import java.io.File
-import kotlin.concurrent.thread
-import kotlin.random.Random
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import com.journeyapps.barcodescanner.ScanOptions
+import java.util.Locale
 
 class MainActivity : Activity() {
-    // Palet: hijau Sendly sama di gelap/terang, latar mengikuti tema.
-    private var gelap = true
-    private val hijau = Color.parseColor("#1DB954")
-    private val latar get() = if (gelap) Color.parseColor("#0B1410") else Color.WHITE
-    private val kartu get() = if (gelap) Color.parseColor("#15211A") else Color.parseColor("#F2F5F3")
-    private val teksWarna get() = if (gelap) Color.WHITE else Color.parseColor("#14201A")
-    private val redup get() = if (gelap) Color.parseColor("#9DB3A8") else Color.parseColor("#5A6B62")
+    private lateinit var root: SkyView
+    private var screen = "home"          // home, drop, catch, catchhost, joining, sheet, catching, sending
+    private var dyn: LinearLayout? = null // the part of the screen that refreshes with progress
+    private var owo: Pilot? = null
+    private var step2 = false
+    private val qrCache = HashMap<String, Bitmap>()
+    private val shownOffers = HashSet<String>()
+    private var afterPick: String = "drop" // what picked files are for: "drop" (share) or "send" (to a phone in catch mode)
+    private var afterPerms: (() -> Unit)? = null
+    private val listener = { refresh() }
+    private var landedShown = false
+    private var scroll: ScrollView? = null
+    private var dropCardV: View? = null; private var catchCardV: View? = null; private var partyV: View? = null; private var toolsV: View? = null
+    private var pcSlot: LinearLayout? = null; private var pcSeen = ""   // DROP for PC: computers on this Wi-Fi, on Home
+    private var updSlot: FrameLayout? = null
+    private var wasWelcomed = false
+    private var shownDark = false
+    private var forcedNight: Boolean? = null
+    companion object { private var firstRun: Boolean? = null }
 
-    private var mesin: Mesin? = null
-    private val terpilih = mutableListOf<BerkasKirim>()
-    private var kodeKirim = ""
-    private var namaP2pSaya = ""
-    private var pindai: PandangPindai? = null
-    private var layarKembali: () -> Unit = { layarBeranda() }
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        if (BuildConfig.DEBUG && intent.hasExtra("night")) forcedNight = intent.getBooleanExtra("night", false)   // test hook: preview a theme without touching the phone's setting
+        Pal.sync(this)
+        window.statusBarColor = Color.TRANSPARENT; window.navigationBarColor = Color.TRANSPARENT
+        root = SkyView(this); setContentView(root)
+        screen = when (Hub.mode) { "drop" -> "drop"; "catch" -> "catchhost"; "party" -> "party"; "join" -> if (DropService.joinedInfo?.optString("mode") == "party") "partyguest" else "joining"; else -> "home" }
+        if (firstRun == null) firstRun = !Tour.welcomed(this)   // once per app session: a rebuilt screen is not a "second launch"
+        wasWelcomed = firstRun == false
+        show(screen)
+        handle(intent)
+        if (screen == "home") root.postDelayed({ if (screen == "home" && !isFinishing) welcomeOrTip() }, 900)
+    }
+    /** Day flight / night flight: the phone switched theme while Sendly was open */
+    override fun onConfigurationChanged(c: android.content.res.Configuration) {
+        super.onConfigurationChanged(c)
+        if (forcedNight != null) return
+        Pal.sync(this)
+        if (Pal.dark != shownDark) show(screen)
+    }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); handle(i) }
+    override fun onResume() {
+        super.onResume(); Hub.listen(listener); Lan.start(this); refresh()
+        Updater.resume(this); Love.onReply = { Kit.reply(this, it) }; Love.resume(this)
+        if (screen == "home") nudges()
+        Updater.check(this, Kit.REPO, false) { r -> updStrip(); if (screen == "home") r?.let { offerUpdate(it) } }
+    }
+    override fun onPause() { Lan.stopWhenIdle(); Hub.unlisten(listener); Love.onReply = null; Love.pause(this); super.onPause() }
 
-    override fun onCreate(s: Bundle?) {
-        super.onCreate(s)
-        Teks.bahasa = Pref.bahasa(this)
-        terapkanTema()
-        layarBeranda()
+    // ------------------------------------------------------------------ the OWO kit
+    /** one gentle thing at a time on Home: sorry-note after a crash, friend cheer, invite ask, or a tip ask */
+    private fun nudges() {
+        val v = root; var ks = 0
+        if (Crash.unseen(this)) v.post { if (!isFinishing) Kit.crash(this) }
+        else if (wasWelcomed && Love.newKeepsake(this).also { ks = it } > 0) v.post { if (!isFinishing) Kit.keepsake(this, ks) }
+        else if (Love.newFriends(this) > 0) v.post { if (!isFinishing) Kit.cheer(this) }
+        else if (wasWelcomed && Love.shouldAskInvite(this)) v.post { if (!isFinishing && screen == "home") Kit.inviteAsk(this) }
+        else if (wasWelcomed && !WhatsNew.shownNow && TipJar.due(this)) v.post { if (!isFinishing && screen == "home") Kit.tip(this) }
+        else if (wasWelcomed && !WhatsNew.shownNow) Love.shareNudge(this)?.let { line -> v.postDelayed({ if (!isFinishing) owo?.say(line) }, 1800) }
+    }
+    private fun offerUpdate(r: Updater.Release) = Kit.offerUpdate(this, r) { updStrip() }
+    private fun updStrip() {
+        val slot = updSlot ?: return
+        slot.removeAllViews()
+        val r = Updater.available(this) ?: return
+        slot.addView(Kit.updateStrip(this, r) { offerUpdate(r) }, FrameLayout.LayoutParams(-1, -2).apply { topMargin = dpi(10) })
+    }
+    private fun about() = Kit.about(this, onTour = { tour() }, onUpdate = { Kit.checkNow(this) { offerUpdate(it) } }, onShare = { Kit.share(this) }, onLook = { show(screen); Widgets.refresh(this) })
+    /** first open: welcome + tour; later: What's new once after an update, or now and then a tip */
+    private fun welcomeOrTip() {
+        if (!Tour.welcomed(this)) { WhatsNew.mark(this); Tour.welcome(this, "Sendly") { tour() }; return }
+        if (WhatsNew.due(this)) { Kit.whatsNew(this); return }
+    }
+    private fun tour() {
+        if (screen != "home") show("home")
+        val sc = scroll ?: return
+        sc.post { sc.smoothScrollTo(0, 0); Tour.run(this, sc, listOf(
+            Stop("drop", "Pick photos, videos, apps or whole folders. Sendly opens its own little Wi-Fi: your friend scans the code and catches them. No data, no internet.", { listOfNotNull(dropCardV) }),
+            Stop("catch", "Getting files? Scan your friend's code. Or tap Let someone send to me, so even an iPhone or laptop can drop to you from its browser.", { listOfNotNull(catchCardV) }),
+            Stop("party drop", "At a party, wedding or class trip: everyone adds their pics to one album and gets everyone else's. No more \"send me the pics\".", { listOfNotNull(partyV) }),
+            Stop("keepsakes", "Friends who type your invite code earn you keepsakes: 5 friends get you the Silver Pin, 20 get you the Gold Crown plus First Class. Your code and how close you are live under the paper plane.", { listOfNotNull(toolsV) }),
+            Stop("share and  i ", "The paper plane shares Sendly with a friend. The  i  holds updates, back up, Support OWO and this tour again.", { listOfNotNull(toolsV) }))) }
     }
 
-    override fun onDestroy() { mesin?.putuskan(); pindai?.berhenti(); super.onDestroy() }
-
-    private fun terapkanTema() {
-        gelap = when (Pref.tema(this)) {
-            "gelap" -> true
-            "terang" -> false
-            else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    // ------------------------------------------------------------------ entry points
+    private fun handle(i: Intent?) {
+        i ?: return
+        if (i.getStringExtra("owo_widget") == "catch") { i.removeExtra("owo_widget"); if (Hub.mode == "") { show("catch"); scan() }; return }
+        val uris = when (i.action) {
+            Intent.ACTION_SEND -> listOfNotNull(if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_STREAM))
+            Intent.ACTION_SEND_MULTIPLE -> (if (Build.VERSION.SDK_INT >= 33) i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java) else @Suppress("DEPRECATION") i.getParcelableArrayListExtra(Intent.EXTRA_STREAM)).orEmpty()
+            else -> emptyList()
         }
-        window.statusBarColor = latar
+        if (uris.isNotEmpty()) { i.action = null; picked(uris, "drop") }
+        val testParty = i.hasExtra("party")
+        if (BuildConfig.DEBUG && i.getBooleanExtra("testfiles", false)) { i.removeExtra("testfiles"); Thread {   // test hook: files made inside the test copy's own folder
+            val dir = java.io.File(getExternalFilesDir(null), "test").apply { mkdirs() }
+            val big = java.io.File(dir, "big-test.bin"); if (!big.exists()) big.outputStream().use { o -> val r = java.util.Random(7); val b = ByteArray(1 shl 20); repeat(60) { r.nextBytes(b); o.write(b) } }
+            val pic = java.io.File(dir, "sky photo.jpg"); if (!pic.exists()) pic.outputStream().use { o -> Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(Pal.sky) }.compress(Bitmap.CompressFormat.JPEG, 90, o) }
+            val note = java.io.File(dir, "note.txt"); note.writeText("Sendly test note\n")
+            val us = listOf(big, pic, note).map { Uri.fromFile(it) }
+            runOnUiThread { if (testParty) root.postDelayed({ picked(us, "party") }, 4000) else picked(us, "drop") } }.start() }
+        if (BuildConfig.DEBUG) i.getStringExtra("party")?.let { name -> i.removeExtra("party"); Hub.partyName = name; needPerms { DropService.host(this, "party"); show("party") } }
+        if (BuildConfig.DEBUG) i.getStringExtra("join")?.let { i.removeExtra("join"); scanned(it) }   // test hook: skip the camera
     }
 
-    // ---------- pembantu tampilan ----------
-    private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
-    private fun kolom(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setBackgroundColor(latar)
-        setPadding(dp(20), dp(16), dp(20), dp(20))
-    }
-    private fun gulir(isi: View): ScrollView = ScrollView(this).apply {
-        setBackgroundColor(latar); addView(isi)
-    }
-    private fun label(teks: String, ukuran: Float = 16f, tebal: Boolean = false, warna: Int = teksWarna): TextView =
-        TextView(this).apply {
-            text = teks; textSize = ukuran; setTextColor(warna)
-            if (tebal) setTypeface(typeface, Typeface.BOLD)
+    @Deprecated("Activity result") override fun onActivityResult(r: Int, code: Int, data: Intent?) {
+        if (Kit.backupResult(this, r, code == RESULT_OK, data?.data) { show("home") }) return
+        super.onActivityResult(r, code, data)
+        if (code != RESULT_OK || data == null) return
+        when (r) {
+            12 -> picked(data.clipData?.let { cd -> (0 until cd.itemCount).map { cd.getItemAt(it).uri } } ?: listOfNotNull(data.data), "party")
+            10, 11 -> picked(data.clipData?.let { cd -> (0 until cd.itemCount).map { cd.getItemAt(it).uri } } ?: listOfNotNull(data.data), afterPick)
+            30 -> data.getStringExtra("SCAN_RESULT")?.let { scanned(it) }
+            40 -> data.data?.let { u -> try { Saver.setTree(this, u); say("Caught files now land in ${Saver.where(this)}.") } catch (_: Exception) { say("That folder won't let Sendly save there. Try another.") }; about() }
         }
-    private fun tombol(teks: String, utama: Boolean, klik: () -> Unit): Button = Button(this).apply {
-        text = teks; textSize = 17f; isAllCaps = false
-        setTextColor(if (utama) Color.WHITE else teksWarna)
-        background = GradientDrawable().apply {
-            cornerRadius = dp(16).toFloat()
-            if (utama) setColor(hijau) else { setColor(kartu); setStroke(dp(1), redup) }
-        }
-        minHeight = dp(56)
-        setOnClickListener { klik() }
-    }
-    private fun jarak(tinggi: Int = 14): View = View(this).apply {
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(tinggi))
-    }
-    private fun kepala(judul: String, kembali: (() -> Unit)? = null): LinearLayout {
-        val baris = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        if (kembali != null) baris.addView(label("‹  ", 26f, true).apply { setOnClickListener { kembali() } })
-        baris.addView(label(judul, 22f, true))
-        return baris
-    }
-    private fun logoKecil(ukuran: Int = 44): ImageView = ImageView(this).apply {
-        setImageResource(R.drawable.ic_launcher)
-        layoutParams = LinearLayout.LayoutParams(dp(ukuran), dp(ukuran))
     }
 
-    private fun izinDiperlukan(): Array<String> {
-        val daftar = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= 33) daftar.add(Manifest.permission.NEARBY_WIFI_DEVICES)
-        else daftar.add(Manifest.permission.ACCESS_FINE_LOCATION)
-        return daftar.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }.toTypedArray()
+    private fun picked(uris: List<Uri>, forWhat: String) {
+        if (uris.isEmpty()) return
+        if (forWhat == "send") { sendStarted = true; show("sending"); DropService.running?.sendNow(uris); return }
+        if (forWhat.startsWith("pc:")) { val p = Lan.pcs[forWhat.removePrefix("pc:")] ?: return say("That computer went quiet. Is DROP still open on it?")
+            Hub.xfers.clear(); landedShown = false; show("sending"); Lan.send(this, p, uris); return }
+        if (forWhat == "party") { DropService.running?.partyAdd(uris); return }
+        val items = Server(this, {}, {}).describe(uris)
+        Hub.items = (Hub.items + items).distinctBy { it.uri }
+        needPerms { if (wifiOn()) { DropService.host(this, "drop"); step2 = false; show("drop") } }
     }
-    private fun mintaIzin(lanjut: () -> Unit) {
-        val kurang = izinDiperlukan()
-        if (kurang.isEmpty()) { lanjut(); return }
-        AlertDialog.Builder(this)
-            .setTitle(Teks["izinJudul"]).setMessage(Teks["izinIsi"])
-            .setPositiveButton(Teks["beriIzin"]) { _, _ ->
-                izinLanjut = lanjut
-                requestPermissions(kurang, 11)
+
+    private fun scanned(qr: String) {
+        val w = Hub.parseWifi(qr)
+        when {
+            w == null && qr.startsWith("http://${NetUtil.GO_IP}") -> say("That's step 2, for iPhones. Scan the first code instead.")
+            w == null || !w.first.startsWith("DIRECT-") || !w.first.contains("Sendly") -> say("That's not an Sendly code.")
+            else -> needPerms { if (wifiOn()) { landedShown = false; errBox?.dismiss(); errBox = null; DropService.join(this, w.first, w.second); show("joining") } }
+        }
+    }
+
+    private fun pickParty() {
+        if (Build.VERSION.SDK_INT < 33) { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*"; putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")); addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) }, 12); return }
+        val i = Intent(MediaStore.ACTION_PICK_IMAGES).putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
+        try { startActivityForResult(i, 12) } catch (_: Exception) {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*"; putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")); addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) }, 12)
+        }
+    }
+
+    private fun startParty() {
+        val first = NetUtil.deviceName(this).substringBefore(' ').substringBefore('\'').take(14)
+        val box = field("Party name", "$first's party").apply { setSelectAllOnFocus(true) }
+        ask("Name your party", "Friends see this name. Their pics land in Pictures › Sendly › (this name).",
+            Choice("Start the party", true) {
+                Hub.partyName = Saver.clean(box.text.toString().trim().ifBlank { "Party" }).take(40)
+                needPerms { if (wifiOn()) { DropService.host(this, "party"); step2 = false; show("party") } }
+            }, Choice("Not now"), extra = box, typing = true)
+    }
+
+    private fun pick(forWhat: String) {
+        afterPick = forWhat
+        val (d, v) = openSheet()
+        fun opt(title: String, sub: String, icon: String, go: () -> Unit) = v.addView(row().apply {
+            gravity = Gravity.CENTER_VERTICAL; background = round(Pal.paleBlue, 20f); setPadding(dpi(14), dpi(14), dpi(16), dpi(14)); isClickable = true
+            addView(FrameLayout(context).apply { background = round(Pal.rust, 99f); addView(Icon(context, icon, Pal.WHITE, 22), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)) }, lp(dpi(44), dpi(44)))
+            addView(col(14, 0, 0, 0).apply { addView(text(title, 16f, Pal.navy, HEAD)); addView(text(sub, 13f, Pal.ink2)) }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Icon(context, "next", Pal.navy, 18))
+            setOnClickListener { d.dismiss(); go() }
+        }, lp(-1, -2).apply { topMargin = dpi(12) })
+        v.addView(text("What are you dropping?", 20f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER }, lp(-1, -2))
+        opt("Photos & videos", "From your gallery", "camera") {
+            if (Build.VERSION.SDK_INT < 33) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*"; putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*")); addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) }, 10)
+            else try { startActivityForResult(Intent(MediaStore.ACTION_PICK_IMAGES).putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit()), 10) } catch (_: Exception) { files() }
+        }
+        opt("Files", "Documents, music, APKs, anything", "save") { files() }
+        opt("Installed apps", "Send an app's APK to another phone", "plane") { pickApp() }
+        d.show()
+    }
+    /** installed apps: pick one, its APK is sent like any file */
+    private fun pickApp() {
+        val pm = packageManager
+        val apps = try { pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0) } catch (_: Exception) { emptyList() }
+            .mapNotNull { it.activityInfo?.applicationInfo }.distinctBy { it.packageName }
+            .filter { it.packageName != packageName && it.sourceDir != null }
+            .sortedBy { pm.getApplicationLabel(it).toString().lowercase() }
+        if (apps.isEmpty()) { say("No installed apps found."); return }
+        val (d, v) = openSheet()
+        v.addView(text("Installed apps", 20f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER }, lp(-1, -2))
+        val list = col(0, 0, 0, 0)
+        for (ai in apps.take(200)) {
+            val label = pm.getApplicationLabel(ai).toString()
+            val size = try { java.io.File(ai.sourceDir).length() } catch (_: Exception) { 0L }
+            list.addView(row().apply {
+                gravity = Gravity.CENTER_VERTICAL; background = round(Pal.paleBlue, 16f); setPadding(dpi(14), dpi(12), dpi(14), dpi(12)); isClickable = true
+                addView(col(0, 0, 0, 0).apply { addView(text(label, 15f, Pal.navy, HEAD)); addView(text("${ai.packageName} · ${mb(size)}", 12f, Pal.ink2)) }, LinearLayout.LayoutParams(0, -2, 1f))
+                setOnClickListener { d.dismiss(); picked(listOf(Uri.fromFile(java.io.File(ai.sourceDir))), afterPick) }
+            }, lp(-1, -2).apply { topMargin = dpi(8) })
+        }
+        v.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, dpi(420)))
+        d.show()
+    }
+    private fun files() = startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "*/*"; addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true) }, 11)
+
+    private fun scan() {
+        val o = ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Scan the code on their screen")
+            .setBeepEnabled(false).setOrientationLocked(true).setCaptureActivity(Scan::class.java)
+        startActivityForResult(o.createScanIntent(this), 30)
+    }
+
+    // ------------------------------------------------------------------ permissions and Wi-Fi
+    private fun needPerms(then: () -> Unit) {
+        val want = mutableListOf(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 33) want += Manifest.permission.POST_NOTIFICATIONS
+        val missing = want.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) { then(); return }
+        afterPerms = then; requestPermissions(missing.toTypedArray(), 40)
+    }
+    override fun onRequestPermissionsResult(r: Int, p: Array<out String>, g: IntArray) {
+        if (r != 40) return
+        val wifiPerm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+        if (checkSelfPermission(wifiPerm) == PackageManager.PERMISSION_GRANTED) afterPerms?.invoke()
+        else say("Sendly needs \"Nearby devices\" to open its own little network. It never uses your location.")
+        afterPerms = null
+    }
+    private fun wifiOn(): Boolean {
+        if (getSystemService(WifiManager::class.java).isWifiEnabled) return true
+        ask("Switch Wi-Fi on", "Sendly makes its own network, so Wi-Fi just needs to be on. You don't have to connect to anything.",
+            Choice("Open Wi-Fi", true) { startActivity(Intent(Settings.Panel.ACTION_WIFI)) }, Choice("Not now"))
+        return false
+    }
+
+    // ------------------------------------------------------------------ screens
+    private fun show(s: String) {
+        screen = s; root.removeAllViews(); dyn = null; owo = null
+        forcedNight?.let { Pal.set(it) } ?: Pal.sync(this); shownDark = Pal.dark
+        val partySky = s == "party" || s == "partyguest"
+        root.night(partySky); root.retheme()
+        @Suppress("DEPRECATION") run {
+            val f = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                (if (Pal.dark || partySky) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
+            if (window.decorView.systemUiVisibility != f) window.decorView.systemUiVisibility = f
+        }
+        window.apply { if (s == "home" || s == "catch") clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        val page = col(22, 0, 22, 28)
+        val scroll = ScrollView(this).also { this.scroll = it }.apply { isFillViewport = true; addView(page); setOnApplyWindowInsetsListener { v, ins -> v.setPadding(0, ins.systemWindowInsetTop + dpi(14), 0, ins.systemWindowInsetBottom); ins } }
+        root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        scroll.requestApplyInsets()
+        when (s) {
+            "home" -> home(page)
+            "drop" -> { bar(page, "Drop zone"); strip(page, 104); dyn(page) }
+            "catchhost" -> { bar(page, "Catch"); strip(page, 104); dyn(page) }
+            "catch" -> catchMenu(page)
+            "party", "partyguest" -> { bar(page, Hub.partyName.ifBlank { "Party Drop" }, light = true); strip(page, 104); owo?.party = true; owo?.partyName = Hub.partyName; dyn(page) }
+            else -> { bar(page, when (s) { "joining" -> "Catch"; "sending" -> "Drop"; else -> "Catch" }); strip(page, 170); dyn(page) }
+        }
+        refresh()
+    }
+    /** OWO's own sky strip (kept outside the refreshing part so he never restarts) */
+    private fun strip(page: LinearLayout, h: Int) { owo = Pilot(this).also { page.addView(it, lp(-1, dpi(h))) } }
+    private fun dyn(page: LinearLayout) { dyn = col(0, 0, 0, 0).also { page.addView(it, lp(-1, -2)) } }
+
+    private fun home(page: LinearLayout) {
+        val top = row().apply { gravity = Gravity.CENTER_VERTICAL }
+        val title = col(0, 0, 0, 0).apply { clipChildren = false; clipToPadding = false }
+        title.addView(Wordmark(this, "Sendly", 30f), lp(-1, -2).apply { leftMargin = -dpi(4) })
+        val moved = Stats.total(this)
+        if (moved > 0) title.addView(text("${mb(moved)} dropped · zero data", 12f, Pal.navy, MED).apply { background = round(Pal.glass, 99f, Pal.edge, 1f); setPadding(dpi(11), dpi(5), dpi(11), dpi(5)) }, lp(-2, -2).apply { topMargin = -dpi(4) })
+        top.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        val tools = row()
+        fun roundBtn(icon: String, what: String, go: () -> Unit) = FrameLayout(this).apply {
+            background = round(Pal.glass, 99f, Pal.edge, 1f); isClickable = true; contentDescription = what; elevation = dp(3f)
+            foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22000000), null, round(Color.BLACK, 99f))
+            addView(Icon(context, icon, Pal.navy, 21), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)); setOnClickListener { go() }
+        }
+        tools.addView(roundBtn("plane", "Share Sendly with a friend") { Tour.used(this, "share"); Kit.share(this) }, lp(dpi(42), dpi(42)).apply { marginEnd = dpi(8) })
+        tools.addView(roundBtn("info", "About, updates and support") { about() }, lp(dpi(42), dpi(42)))
+        top.addView(tools); toolsV = tools
+        page.addView(top)
+        updSlot = FrameLayout(this).also { page.addView(it, lp(-1, -2)) }; updStrip()
+        val skyBox = View(this).also { page.addView(it, lp(-1, dpi(230))) }
+        val grid = row()
+        val dropCard = bigCard("Drop", "Send files", "up", Pal.dropCard, Pal.WHITE) { pick("drop") }
+        val catchCard = bigCard("Catch", "Receive files", "down", Pal.white, Pal.navy) { show("catch") }
+        dropCardV = dropCard; catchCardV = catchCard
+        grid.addView(dropCard, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dpi(6) })
+        grid.addView(catchCard, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(6) })
+        page.addView(grid)
+        // OWO flies over the whole Home screen: the sky box is his stage, the two card tops are his landing pads
+        owo = Pilot(this).also { pl ->
+            pl.scene({ rectIn(pl, skyBox) }, { listOfNotNull(rectIn(pl, dropCard), rectIn(pl, catchCard)) })
+            if (BuildConfig.DEBUG && intent.getBooleanExtra("demo", false)) pl.demo = true
+            root.addView(pl, FrameLayout.LayoutParams(-1, -1))
+        }
+        val party = row().apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(18), dpi(15), dpi(14), dpi(15)); elevation = dp(6f)
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, intArrayOf(0xFFD9541A.toInt(), Pal.RUST, 0xFFA8360A.toInt())).apply { cornerRadius = dp(22f) }
+            addView(FrameLayout(context).apply { background = round(0x2EFFFFFF, 99f); addView(Icon(context, "camera", Pal.WHITE), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)) }, lp(dpi(46), dpi(46)).apply { marginEnd = dpi(14) })
+            addView(col(0, 0, 0, 0).apply {
+                addView(text("Party Drop", 19f, Pal.WHITE, DISPLAY)); addView(text("Everyone's pics, one album, no data", 13f, 0xEEFFFFFF.toInt()))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Icon(context, "next", Pal.WHITE, 18))
+            isClickable = true; contentDescription = "Party Drop. Everyone's pics, one album, no data"
+            foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33000000), null, round(Color.BLACK, 22f))
+            setOnClickListener { startParty() }
+        }
+        page.addView(party, lp(-1, -2).apply { topMargin = dpi(12) }); partyV = party
+        pcSlot = col(0, 0, 0, 0).also { page.addView(it, lp(-1, -2)) }; pcSeen = "-"
+        val rec = Stats.recent(this)
+        if (rec.length() > 0) {
+            val card = card(Pal.glass).apply { setPadding(dpi(16), dpi(14), dpi(16), dpi(8)); background = round(Pal.glass, 26f, Pal.edge, 1f) }
+            card.addView(text("LANDED RECENTLY", 11f, Pal.ink2, MED).apply { letterSpacing = 0.12f })
+            for (i in 0 until minOf(rec.length(), 3)) {
+                val e = rec.getJSONObject(i)
+                val secs = e.optLong("s")
+                card.addView(fileRow(e.optString("l"), "from ${e.optString("f")} · ${mb(e.optLong("b"))}" + (if (secs > 0) " · $secs s" else ""), null, -1f, null))
             }
-            .setNegativeButton(Teks["batal"], null).show()
-    }
-    private var izinLanjut: (() -> Unit)? = null
-    override fun onRequestPermissionsResult(kode: Int, izin: Array<out String>, hasil: IntArray) {
-        super.onRequestPermissionsResult(kode, izin, hasil)
-        if (kode == 11 && izinDiperlukan().isEmpty()) izinLanjut?.invoke()
-        else if (kode == 11) Toast.makeText(this, Teks["izinIsi"], Toast.LENGTH_LONG).show()
-        if (kode == 12) { if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) layarPindai() }
+            page.addView(card, lp(-1, -2).apply { topMargin = dpi(16) })
+        }
+        page.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        page.addView(text(footer(), 15f, Pal.brown, MED).apply { gravity = Gravity.CENTER; setPadding(0, dpi(22), 0, 0) })
     }
 
-    // ---------- Beranda ----------
-    private fun layarBeranda() {
-        mesin?.putuskan(); mesin = null; pindai?.berhenti()
-        val akar = kolom()
-        val atas = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        atas.addView(logoKecil())
-        atas.addView(label("  Sendly", 28f, true))
-        akar.addView(atas)
-        akar.addView(jarak(6))
-        akar.addView(label(Teks["slogan"], 15f, false, redup))
-        akar.addView(jarak(24))
-        akar.addView(tombol("↑  " + Teks["kirim"], true) { mintaIzin { layarPilihFile() } })
-        akar.addView(label(Teks["kirimSub"], 13f, false, redup).apply { gravity = Gravity.CENTER })
-        akar.addView(jarak(14))
-        akar.addView(tombol("↓  " + Teks["terima"], false) { mintaIzin { layarTerima() } })
-        akar.addView(label(Teks["terimaSub"], 13f, false, redup).apply { gravity = Gravity.CENTER })
-        akar.addView(jarak(22))
-        val fitur = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (f in listOf(Teks["tanpaInternet"], Teks["tanpaIklan"], Teks["cepatAman"])) {
-            fitur.addView(label("● $f", 13f, false, hijau).apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                gravity = Gravity.CENTER
-            })
-        }
-        akar.addView(fitur)
-        akar.addView(jarak(22))
-        bacaSesiBelum().forEach { akar.addView(barisSesiBelum(it)) }
-        akar.addView(label(Teks["terakhir"], 18f, true))
-        akar.addView(jarak(8))
-        val riwayat = bacaRiwayat().take(4)
-        if (riwayat.isEmpty()) akar.addView(label(Teks["belumAda"], 14f, false, redup))
-        else riwayat.forEach { akar.addView(barisRiwayat(it)) }
-        akar.addView(jarak(24))
-        val bawah = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        bawah.addView(tombol(Teks["riwayat"], false) { layarRiwayat() }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        bawah.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(12), 1) })
-        bawah.addView(tombol(Teks["pengaturan"], false) { layarPengaturan() }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        akar.addView(bawah)
-        setContentView(gulir(akar))
+    private fun catchMenu(page: LinearLayout) {
+        bar(page, "Catch")
+        page.addView(bigCard("Scan a drop", "Point at the code on their screen", "camera", Pal.dropCard, Pal.WHITE, wide = true) { scan() }, lp(-1, -2).apply { topMargin = dpi(10) })
+        page.addView(bigCard("Let someone send to me", "Shows a code for iPhones, laptops and phones", "qr", Pal.white, Pal.navy, wide = true) {
+            needPerms { if (wifiOn()) { DropService.host(this, "catch"); step2 = false; show("catchhost") } }
+        }, lp(-1, -2).apply { topMargin = dpi(12) })
+        owo = Pilot(this).also { page.addView(it, lp(-1, dpi(190)).apply { topMargin = dpi(20) }) }
+        page.addView(text("Nothing lands without your yes.", 14f, Pal.ink2).apply { gravity = Gravity.CENTER })
     }
 
-    data class EntriRiwayat(val nama: String, val ukuran: Long, val arah: String, val lawan: String, val waktu: Long)
-    private fun bacaRiwayat(): List<EntriRiwayat> {
-        val mentah = Pref.buka(this).getString("riwayat", "") ?: ""
-        return mentah.lines().filter { it.isNotBlank() }.mapNotNull {
-            val p = it.split("\t"); if (p.size < 5) null
-            else EntriRiwayat(p[0], p[1].toLongOrNull() ?: 0, p[2], p[3], p[4].toLongOrNull() ?: 0)
-        }.reversed()
-    }
-    private fun catatRiwayat(e: EntriRiwayat) {
-        val lama = Pref.buka(this).getString("riwayat", "") ?: ""
-        val baru = (lama.lines().filter { it.isNotBlank() }.takeLast(99) +
-            "${e.nama}\t${e.ukuran}\t${e.arah}\t${e.lawan}\t${e.waktu}").joinToString("\n")
-        Pref.buka(this).edit().putString("riwayat", baru).apply()
-    }
-    private fun barisRiwayat(e: EntriRiwayat): View {
-        val baris = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
-        }
-        baris.addView(label(if (e.arah == "kirim") "↑ " else "↓ ", 16f, true, hijau))
-        val tengah = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        tengah.addView(label(e.nama, 15f))
-        tengah.addView(label("${formatUkuran(e.ukuran)} • ${if (e.arah == "kirim") Teks["ke"] else Teks["dari"]} ${e.lawan}", 12f, false, redup))
-        baris.addView(tengah)
-        return baris
-    }
-    // Sesi yang putus di tengah: dicatat saat transfer mulai, dihapus saat
-    // selesai semua. Tombol Lanjutkan membuka ulang sesi yang sama; byte
-    // yang sudah terkirim tidak diulang (offset .part di penerima).
-    data class SesiBelum(val arah: String, val jumlah: Int, val waktu: Long)
-    private fun bacaSesiBelum(): List<SesiBelum> =
-        (Pref.buka(this).getString("sesiBelum", "") ?: "").lines().filter { it.isNotBlank() }.mapNotNull {
-            val q = it.split("\t"); if (q.size < 3) null
-            else SesiBelum(q[0], q[1].toIntOrNull() ?: 0, q[2].toLongOrNull() ?: 0)
-        }.reversed()
-    private fun catatSesiBelum(arah: String, jumlah: Int) {
-        val lama = bacaSesiBelum().reversed()
-        val baru = (lama + SesiBelum(arah, jumlah, System.currentTimeMillis())).takeLast(10)
-        Pref.buka(this).edit().putString("sesiBelum",
-            baru.joinToString("\n") { "${it.arah}\t${it.jumlah}\t${it.waktu}" }).apply()
-        if (arah == "kirim") simpanPilihanKirim()
-    }
-    private fun hapusSesiBelum(arah: String) {
-        val sisa = bacaSesiBelum().reversed().filter { it.arah != arah }
-        Pref.buka(this).edit().putString("sesiBelum",
-            sisa.joinToString("\n") { "${it.arah}\t${it.jumlah}\t${it.waktu}" }).apply()
-    }
-    private fun simpanPilihanKirim() {
-        Pref.buka(this).edit().putString("pilihanKirim", terpilih.joinToString("\n") {
-            "${it.nama}\t${it.ukuran}\t${it.uri?.toString() ?: ""}\t${it.jalur ?: ""}"
-        }).apply()
-    }
-    private fun pulihkanPilihanKirim(): Boolean {
-        val mentah = Pref.buka(this).getString("pilihanKirim", "") ?: ""
-        val daftar = mentah.lines().filter { it.isNotBlank() }.mapNotNull {
-            val q = it.split("\t"); if (q.size < 4) null else BerkasKirim(
-                q[0], q[1].toLongOrNull() ?: 0,
-                uri = q[2].ifBlank { null }?.let { u -> Uri.parse(u) },
-                jalur = q[3].ifBlank { null })
-        }
-        if (daftar.isEmpty()) return false
-        terpilih.clear(); terpilih.addAll(daftar); return true
-    }
-    private fun barisSesiBelum(e: SesiBelum): View {
-        val baris = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
-        }
-        val tengah = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        tengah.addView(label("⚠ " + Teks["belumSelesai"], 15f, true, Color.parseColor("#E8A33D")))
-        tengah.addView(label(
-            (if (e.arah == "kirim") Teks["mengirim"] else Teks["menerima"]) + " • " +
-                Teks["nFile"].format(e.jumlah), 12f, false, redup))
-        baris.addView(tengah)
-        baris.addView(tombol(Teks["lanjutkan"], true) {
-            mintaIzin {
-                if (e.arah == "kirim") {
-                    if (pulihkanPilihanKirim()) layarQrKirim()
-                    else Toast.makeText(this, Teks["pilihDulu"], Toast.LENGTH_SHORT).show()
-                } else layarTerima()
-            }
-        }.apply { textSize = 14f; minHeight = dp(46) })
-        return baris
-    }
+    private var errBox: android.app.Dialog? = null   // the last error, closed when a new join starts so it never sits on a good one
 
-    private fun layarRiwayat() {
-        val akar = kolom()
-        akar.addView(kepala(Teks["riwayat"]) { layarBeranda() })
-        akar.addView(jarak())
-        bacaSesiBelum().forEach { akar.addView(barisSesiBelum(it)) }
-        val daftar = bacaRiwayat()
-        if (daftar.isEmpty()) akar.addView(label(Teks["belumAda"], 14f, false, redup))
-        else daftar.forEach { akar.addView(barisRiwayat(it)) }
-        akar.addView(jarak(20))
-        if (daftar.isNotEmpty()) akar.addView(tombol(Teks["hapusRiwayat"], false) {
-            Pref.buka(this).edit().remove("riwayat").apply(); layarRiwayat()
-        })
-        setContentView(gulir(akar))
-    }
-
-    // ---------- Pilih file ----------
-    private var tabAktif = 0
-    private fun layarPilihFile() {
-        val akar = kolom()
-        akar.addView(kepala(Teks["pilihFile"]) { layarBeranda() })
-        akar.addView(jarak(10))
-        val tabBaris = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val namaTab = listOf(Teks["tabFile"], Teks["tabFoto"], Teks["tabVideo"], Teks["tabAplikasi"])
-        namaTab.forEachIndexed { i, nama ->
-            tabBaris.addView(tombol(nama, i == tabAktif) { tabAktif = i; layarPilihFile() }.apply {
-                textSize = 14f; minHeight = dp(44)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-        }
-        akar.addView(tabBaris)
-        akar.addView(jarak(10))
-        val daftar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        akar.addView(daftar)
-        daftar.addView(label(Teks["memuat"], 14f, false, redup))
-        val tombolKirim = tombol(Teks["kirimN"].format(terpilih.size), true) {
-            if (terpilih.isEmpty()) Toast.makeText(this, Teks["pilihDulu"], Toast.LENGTH_SHORT).show()
-            else layarQrKirim()
-        }
-        akar.addView(jarak(10))
-        if (tabAktif == 0) {
-            akar.addView(tombol(Teks["tambahFile"], false) {
-                val niat = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    type = "*/*"; putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                }
-                startActivityForResult(niat, 21)
-            })
-            akar.addView(jarak(8))
-        }
-        akar.addView(tombolKirim)
-        setContentView(gulir(akar))
-        thread {
-            val berkas = when (tabAktif) {
-                1 -> muatMedia(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
-                2 -> muatMedia(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
-                3 -> muatAplikasi()
-                else -> muatMedia(MediaStore.Files.getContentUri("external"))
-            }
-            runOnUiThread {
-                daftar.removeAllViews()
-                if (berkas.isEmpty()) daftar.addView(label(Teks["kosong"], 14f, false, redup))
-                berkas.take(300).forEach { b ->
-                    val baris = LinearLayout(this).apply {
-                        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                        setPadding(0, dp(6), 0, dp(6))
-                    }
-                    val centang = CheckBox(this).apply {
-                        isChecked = terpilih.any { it.nama == b.nama && it.ukuran == b.ukuran }
-                        setOnCheckedChangeListener { _, ya ->
-                            if (ya) { if (terpilih.none { it.nama == b.nama && it.ukuran == b.ukuran }) terpilih.add(b) }
-                            else terpilih.removeAll { it.nama == b.nama && it.ukuran == b.ukuran }
-                            tombolKirim.text = Teks["kirimN"].format(terpilih.size)
-                        }
-                    }
-                    baris.addView(centang)
-                    val tengah = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                    tengah.addView(label(b.nama, 15f))
-                    tengah.addView(label(formatUkuran(b.ukuran), 12f, false, redup))
-                    baris.addView(tengah)
-                    baris.setOnClickListener { centang.isChecked = !centang.isChecked }
-                    daftar.addView(baris)
-                }
-            }
-        }
-    }
-
-    private fun muatMedia(uriKoleksi: Uri): List<BerkasKirim> {
-        val hasil = mutableListOf<BerkasKirim>()
-        try {
-            val kolom = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE)
-            val kursor: Cursor? = contentResolver.query(uriKoleksi, kolom, null, null,
-                MediaStore.MediaColumns.DATE_MODIFIED + " DESC")
-            kursor?.use {
-                while (it.moveToNext()) {
-                    val nama = it.getString(1) ?: continue
-                    val ukuran = it.getLong(2); if (ukuran <= 0) continue
-                    val uri = Uri.withAppendedPath(uriKoleksi, it.getLong(0).toString())
-                    hasil.add(BerkasKirim(nama, ukuran, uri = uri))
-                }
-            }
-        } catch (e: Exception) { /* koleksi tidak tersedia */ }
-        return hasil
-    }
-
-    private fun muatAplikasi(): List<BerkasKirim> {
-        val hasil = mutableListOf<BerkasKirim>()
-        try {
-            for (app in packageManager.getInstalledApplications(PackageManager.GET_META_DATA)) {
-                if (app.flags and ApplicationInfo.FLAG_SYSTEM != 0) continue
-                val f = File(app.sourceDir)
-                val nama = packageManager.getApplicationLabel(app).toString() + ".apk"
-                hasil.add(BerkasKirim(nama, f.length(), jalur = app.sourceDir))
-            }
-        } catch (e: Exception) { /* abaikan */ }
-        return hasil.sortedBy { it.nama.lowercase() }
-    }
-
-    override fun onActivityResult(kode: Int, hasil: Int, data: Intent?) {
-        super.onActivityResult(kode, hasil, data)
-        if (kode == 21 && hasil == RESULT_OK && data != null) {
-            val uris = mutableListOf<Uri>()
-            data.clipData?.let { for (i in 0 until it.itemCount) uris.add(it.getItemAt(i).uri) }
-            data.data?.let { uris.add(it) }
-            for (uri in uris) {
-                try {
-                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                } catch (e: Exception) { /* tidak semua penyedia mengizinkan */ }
-                var nama = "berkas"; var ukuran = 0L
-                contentResolver.query(uri, null, null, null, null)?.use {
-                    if (it.moveToFirst()) {
-                        val iNama = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        val iUkuran = it.getColumnIndex(OpenableColumns.SIZE)
-                        if (iNama >= 0) nama = it.getString(iNama) ?: nama
-                        if (iUkuran >= 0) ukuran = it.getLong(iUkuran)
-                    }
-                }
-                if (terpilih.none { it.uri == uri }) terpilih.add(BerkasKirim(nama, ukuran, uri = uri))
-            }
-            layarPilihFile()
-        }
-    }
-
-    // ---------- QR kirim ----------
-    private var tabQr = 0
-    private fun layarQrKirim() {
-        kodeKirim = String.format("%06d", Random.nextInt(1000000))
-        val tokenWeb = (1..16).map { "abcdefghjkmnpqrstuvwxyz23456789".random() }.joinToString("")
-        val m = Mesin(this); mesin = m
-        val akar = kolom()
-        akar.addView(kepala(Teks["qrKirim"]) { m.putuskan(); layarPilihFile() })
-        akar.addView(jarak(10))
-        val tabBaris = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf(Teks["tabAplikasiQr"], Teks["tabTanpaAplikasi"]).forEachIndexed { i, nama ->
-            tabBaris.addView(tombol(nama, i == tabQr) { tabQr = i; gambarUlangQr?.invoke() }.apply {
-                textSize = 14f; minHeight = dp(46)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-        }
-        akar.addView(tabBaris)
-        akar.addView(jarak(12))
-        val petunjuk = label("", 15f, false, redup).apply { gravity = Gravity.CENTER }
-        akar.addView(petunjuk)
-        akar.addView(jarak(12))
-        val gambarQr = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(280), dp(280)).apply { gravity = Gravity.CENTER_HORIZONTAL }
-            setBackgroundColor(Color.WHITE); setPadding(dp(12), dp(12), dp(12), dp(12))
-        }
-        akar.addView(gambarQr)
-        akar.addView(jarak(14))
-        val kodeView = label(kodeKirim.chunked(3).joinToString(" "), 34f, true).apply { gravity = Gravity.CENTER }
-        akar.addView(kodeView)
-        val alamatView = label("", 15f, true, hijau).apply { gravity = Gravity.CENTER }
-        akar.addView(alamatView)
-        val atauKode = label(Teks["atauKode"], 13f, false, redup).apply { gravity = Gravity.CENTER }
-        akar.addView(atauKode)
-        akar.addView(jarak(14))
-        val status = label(Teks["menunggu"], 15f, false, hijau).apply { gravity = Gravity.CENTER }
-        akar.addView(status)
-        akar.addView(jarak(20))
-        akar.addView(tombol(Teks["batalkan"], false) { m.putuskan(); layarBeranda() })
-        setContentView(gulir(akar))
-
-        var isiQrAplikasi = ""
-        var isiQrWifi = ""
-        fun gambarUlang() {
-            if (tabQr == 0) {
-                petunjuk.text = Teks["tunjukkan"]
-                kodeView.visibility = View.VISIBLE; atauKode.visibility = View.VISIBLE
-                alamatView.visibility = View.GONE
-                if (isiQrAplikasi.isNotEmpty()) gambarQr.setImageBitmap(Qr.buatBitmap(isiQrAplikasi))
-            } else {
-                petunjuk.text = Teks["tanpaAplikasiPetunjuk"]
-                kodeView.visibility = View.GONE; atauKode.visibility = View.GONE
-                alamatView.visibility = View.VISIBLE
-                alamatView.text = "http://192.168.49.1:8989/s/$tokenWeb/"
-                if (isiQrWifi.isNotEmpty()) gambarQr.setImageBitmap(Qr.buatBitmap(isiQrWifi))
-            }
-            // segarkan warna tab
-            for (i in 0 until tabBaris.childCount) {
-                val b = tabBaris.getChildAt(i) as Button
-                b.setTextColor(if (i == tabQr) Color.WHITE else teksWarna)
-                b.background = GradientDrawable().apply {
-                    cornerRadius = dp(16).toFloat()
-                    if (i == tabQr) setColor(hijau) else { setColor(kartu); setStroke(dp(1), redup) }
-                }
-            }
-        }
-        gambarUlangQr = { gambarUlang() }
-        gambarUlang()
-
-        if (!m.wifiMenyala()) { status.text = Teks["wifiMati"]; status.setTextColor(Color.RED); return }
-        if (!lokasiMenyala()) { status.text = Teks["lokasiMati"]; status.setTextColor(Color.RED) }
-        status.text = Teks["menungguGrup"]
-        m.dengarkan()
-        if (Build.VERSION.SDK_INT >= 29) {
-            // Pola owo-drop: grup bernama sendiri band 2,4 GHz, QR hanya
-            // tampil sesudah grup + antarmuka p2p benar-benar siap.
-            m.buatGrupSendly(
-                siap = { ssid, sandi ->
-                    isiQrWifi = "WIFI:S:$ssid;T:WPA;P:$sandi;;"
-                    isiQrAplikasi = "SENDLY2|" + Uri.encode(ssid) + "|" + Uri.encode(sandi) + "|" + kodeKirim
-                    runOnUiThread { status.text = Teks["menunggu"]; gambarUlang() }
-                },
-                galat = { pesan -> runOnUiThread { status.text = pesan; status.setTextColor(Color.RED) } })
-        } else {
-            m.buatGrup { pesan -> runOnUiThread { status.text = pesan; status.setTextColor(Color.RED) } }
-        }
-        // Nama wifi + kata sandi grup baru ada sesudah grup terbentuk.
-        thread {
-            if (Build.VERSION.SDK_INT >= 29) return@thread
-            repeat(30) {
-                if (mesin !== m) return@thread
-                m.infoGrup { ssid, sandi ->
-                    if (ssid.isNotEmpty() && sandi.isNotEmpty()) {
-                        isiQrWifi = "WIFI:S:$ssid;T:WPA;P:$sandi;;"
-                        isiQrAplikasi = "SENDLY2|" + Uri.encode(ssid) + "|" + Uri.encode(sandi) + "|" + kodeKirim
-                        runOnUiThread {
-                            if (status.text == Teks["menungguGrup"]) status.text = Teks["menunggu"]
-                            gambarUlang()
-                        }
-                    }
-                }
-                if (isiQrWifi.isNotEmpty()) return@thread
-                Thread.sleep(1000)
-            }
-            if (mesin === m && isiQrWifi.isEmpty()) runOnUiThread {
-                status.text = Teks["galatWifi"]; status.setTextColor(Color.RED)
-            }
-        }
-        m.mulaiWeb(terpilih.toList(), tokenWeb)
-        catatSesiBelum("kirim", terpilih.size)
-        val kabar = kabarTransfer(status, arahKirim = true)
-        m.layaniPengiriman(terpilih.toList(), kodeKirim, kabar) { pesan ->
-            runOnUiThread { status.setTextColor(hijau); status.text = pesan }
-        }
-    }
-    private var gambarUlangQr: (() -> Unit)? = null
-
-    // ---------- Terima: pindai / kode manual ----------
-    private fun layarTerima() {
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.CAMERA), 12)
-            layarKodeManual()
+    /** redraws the moving parts of the current screen */
+    private fun refresh() {
+        if (Hub.error.isNotEmpty()) {
+            val e = Hub.error; Hub.error = ""
+            errBox?.dismiss(); errBox = ask(null, e, Choice("OK", true))
+            if (screen != "home" && Hub.mode == "") show("home")
             return
         }
-        layarPindai()
+        offers()
+        if (screen == "home") pcCards()
+        val d = dyn ?: return
+        if (Hub.mode == "" && screen in listOf("drop", "catchhost", "joining", "party", "partyguest") && Hub.status == "") { show("home"); return }
+        if (screen == "joining" && Hub.status == "joined") {
+            val info = DropService.joinedInfo
+            if (info?.optString("mode") == "party") { Hub.status = ""; show("partyguest"); return }
+            if (info?.optString("mode") == "catch" || info?.optJSONArray("files")?.length() == 0) { sendStarted = false; noteMode = false; show("sending"); return }
+            show("sheet"); return
+        }
+        if (screen == "joining" && (Hub.status == "landed" || Hub.status == "partial")) { show("catching"); return }
+        d.removeAllViews()
+        val active = Hub.xfers.any { it.state == "go" }
+        owo?.carry(active, (Meter.live / (20.0 * 1048576)).toFloat())
+        when (screen) {
+            "drop", "catchhost" -> hostView(d)
+            "party", "partyguest" -> partyView(d, screen == "party")
+            "joining" -> waitView(d, Hub.status.ifBlank { "Joining the drop…" })
+            "sheet" -> sheetView(d)
+            "catching" -> moveView(d, true)
+            "sending" -> moveView(d, false)
+        }
     }
 
-    private fun layarPindai() {
-        val akar = kolom()
-        akar.addView(kepala(Teks["pindai"]) { pindai?.berhenti(); layarBeranda() })
-        akar.addView(label(Teks["arahkan"], 14f, false, redup))
-        akar.addView(jarak(12))
-        pindai = PandangPindai(this) { hasil ->
-            pindai?.berhenti()
-            val p = hasil.split("|")
-            if (p.size == 4 && p[0] == "SENDLY2") sambungKeGrup(Uri.decode(p[1]), Uri.decode(p[2]), p[3])
-            else if (p.size == 3 && p[0] == "SENDLY1") sambungKePengirim(p[1], p[2])
-            else { Toast.makeText(this, Teks["galatKode"], Toast.LENGTH_SHORT).show(); layarKodeManual() }
+    private fun hostView(d: LinearLayout) {
+        val net = Hub.net
+        val catching = screen == "catchhost"
+        if (net == null) { waitView(d, Hub.status.ifBlank { "Opening your drop network…" }); return }
+        val qrCard = card(Pal.white).apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(dpi(20), dpi(20), dpi(20), dpi(18)) }
+        val first = Perk.on       // Gold Crown: the drop screen becomes a First Class boarding pass
+        if (first) {
+            qrCard.background = round(Pal.white, 26f, 0xFFD4A537.toInt(), 2.5f)
+            qrCard.addView(row().apply { gravity = Gravity.CENTER_VERTICAL
+                addView(text("✈ FIRST CLASS", 13f, 0xFFB8892A.toInt(), HEAD).apply { letterSpacing = 0.18f }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(text("BOARDING PASS", 11f, Pal.ink2, MED).apply { letterSpacing = 0.18f }) }, lp(-1, -2).apply { bottomMargin = dpi(12) })
         }
-        akar.addView(pindai, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360)))
-        akar.addView(jarak(16))
-        akar.addView(tombol(Teks["kodeManual"], false) { pindai?.berhenti(); layarKodeManual() })
-        setContentView(gulir(akar))
+        val lan = Hub.lanKey
+        if (lan != null) sameWifiCard(qrCard, net, lan) else {
+            val code = if (step2) net.url else net.wifiQr
+            qrCard.addView(ImageView(this).apply { setImageBitmap(qr(code)); background = round(Pal.WHITE, 18f, Pal.orange, 3f); setPadding(dpi(8), dpi(8), dpi(8), dpi(8))
+                contentDescription = if (step2) "Code that opens the drop page" else "Code to join the drop network" }, lp(dpi(212), dpi(212)))
+            qrCard.addView(text(if (step2) "Step 2: open the drop" else if (catching) "Scan to send to me" else "Scan to catch", 20f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, 0) })
+            qrCard.addView(text(if (step2) "Or type ${net.url.removePrefix("http://")} in the browser" else "Network: ${net.ssid}\nPassword: ${net.pass}", 13f, Pal.ink2).apply { gravity = Gravity.CENTER; setTextIsSelectable(true) })
+            if (step2) qrCard.addView(text("Phone asks \"stay connected?\" Tap Yes. Browser says \"not secure\"? Tap Continue to site. It's just the phone next to you, no internet involved.", 12f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(6), 0, 0) })
+            if (!step2) { val old = Host.oldPhones(this)
+                qrCard.addView(text(if (old) "Old-phone mode on: 2.4 GHz, slower but grandpa-friendly. Back to 5 GHz ›" else "Friend's phone can't see the network? Try old-phone mode (2.4 GHz) ›", 13f, Pal.rust, MED).apply {
+                    gravity = Gravity.CENTER; setPadding(0, dpi(8), 0, 0); isClickable = true
+                    setOnClickListener { if (Hub.xfers.any { it.state == "go" }) say("Files are flying. Switch when they land.") else { Host.setOldPhones(this@MainActivity, !old); DropService.running?.reopen(); refresh() } } }) }
+            if (!step2) qrCard.addView(text("Laptop on the same Wi-Fi? Send without switching networks ›", 13f, Pal.rust, MED).apply {
+                gravity = Gravity.CENTER; setPadding(0, dpi(8), 0, 0); isClickable = true
+                setOnClickListener { when {
+                    Hub.xfers.any { it.state == "go" } -> say("Files are flying. Switch when they land.")
+                    DropService.running?.sameWifi(true) != true -> say("Connect this phone to the laptop's Wi-Fi first, then tap this again.")
+                    else -> refresh() } } })
+            if (first) {
+                qrCard.addView(View(this).apply { background = round(0, 1f, 0xFFD4A537.toInt(), 1.5f, dashed = true) }, lp(-1, dpi(3)).apply { topMargin = dpi(14) })   // tear here
+                qrCard.addView(row().apply {
+                    fun stub(k: String, v: String) = col(0, 0, 0, 0).apply { addView(text(k, 10f, Pal.ink2, MED).apply { letterSpacing = 0.15f }); addView(text(v, 15f, Pal.navy, HEAD).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }) }
+                    addView(stub("FROM", NetUtil.deviceName(this@MainActivity)), LinearLayout.LayoutParams(0, -2, 1.4f))
+                    addView(stub("TO", "Next to you"), LinearLayout.LayoutParams(0, -2, 1.2f))
+                    addView(stub("SEAT", "1A"), LinearLayout.LayoutParams(0, -2, 0.6f)) }, lp(-1, -2).apply { topMargin = dpi(10) })
+            }
+            val tips = row().apply { setPadding(0, dpi(14), 0, 0) }
+            tips.addView(tip("Has Sendly", "Tap Catch, scan, done.", Pal.paleBlue), LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dpi(5) })
+            tips.addView(tip("iPhone or laptop", "Scan with the camera, join, then scan step 2.", Pal.palePeach), LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dpi(5) })
+            qrCard.addView(tips, lp(-1, -2))
+            qrCard.addView(pill(if (step2) "Back to step 1" else "Show step 2 code (iPhone, laptop)", Pal.navy, Pal.paleBlue) { step2 = !step2; refresh() }, lp(-1, dpi(48)).apply { topMargin = dpi(12) })
+        }
+        d.addView(qrCard, lp(-1, -2).apply { topMargin = dpi(14) })
+        d.addView(speedCard(net), lp(-1, -2).apply { topMargin = dpi(12) })
+        val xs = Hub.xfers.filter { !catching || it.incoming }.reversed()
+        val list = card(Pal.glass).apply { setPadding(dpi(16), dpi(12), dpi(16), dpi(6)) }
+        if (xs.isEmpty() && !catching) {
+            list.addView(text("${Hub.items.size} ${if (Hub.items.size == 1) "file" else "files"} ready · ${mb(Hub.items.sumOf { it.size.coerceAtLeast(0) })}", 15f, Pal.navy, MED))
+            Hub.items.take(4).forEach { list.addView(text("• " + it.name, 13f, Pal.ink2).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE }) }
+            if (Hub.items.size > 4) list.addView(text("…and ${Hub.items.size - 4} more", 13f, Pal.ink2))
+            list.addView(pill("Add more", Pal.navy, Pal.white) { pick("drop") }, lp(-1, dpi(44)).apply { topMargin = dpi(10); bottomMargin = dpi(8) })
+        } else if (xs.isEmpty()) {
+            list.addView(text("Nothing yet. When someone sends, you'll be asked first.", 14f, Pal.ink2).apply { setPadding(0, 0, 0, dpi(8)) })
+        } else xs.take(30).forEach { list.addView(xRow(it)) }
+        d.addView(list, lp(-1, -2).apply { topMargin = dpi(12) })
+        d.addView(pill(if (catching) "Stop catching" else "Stop dropping", Pal.white, Pal.rust) { stopHost() }, lp(-1, dpi(52)).apply { topMargin = dpi(16) })
     }
 
-    private fun layarKodeManual() {
-        val m = Mesin(this); mesin = m
-        val akar = kolom()
-        akar.addView(kepala(Teks["terima"]) { m.putuskan(); layarBeranda() })
-        akar.addView(jarak(8))
-        akar.addView(label(Teks["ketukSambung"], 14f, false, redup))
-        val masukanKode = EditText(this).apply {
-            hint = "123 456"; textSize = 24f; gravity = Gravity.CENTER
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setTextColor(teksWarna)
+    /** Same Wi-Fi mode: no QR to scan, just a link the laptop types into its browser */
+    private fun sameWifiCard(card: LinearLayout, net: Hub.Net, key: String) {
+        val link = "${net.ip}:${net.port}/?k=$key"
+        card.addView(text("Open on the laptop", 20f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER })
+        card.addView(text("On the same Wi-Fi, type this in its browser:", 13f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(6), 0, dpi(10)) })
+        card.addView(text(link, 22f, Pal.NAVY, HEAD).apply { gravity = Gravity.CENTER; setTextIsSelectable(true); background = round(Pal.WHITE, 16f, Pal.orange, 2.5f); setPadding(dpi(12), dpi(14), dpi(12), dpi(14)) }, lp(-1, -2))
+        card.addView(text("The laptop keeps its internet. Browser says \"not secure\"? It's only this phone, on your own Wi-Fi. Only someone with this exact link gets in.", 12f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(10), 0, 0) })
+        card.addView(text("Back to phone-to-phone (scan a code) ›", 13f, Pal.rust, MED).apply {
+            gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, dpi(2)); isClickable = true
+            setOnClickListener { if (Hub.xfers.any { it.state == "go" }) say("Files are flying. Switch when they land.") else { DropService.running?.sameWifi(false); refresh() } } })
+    }
+
+    // ------------------------------------------------------------------ Party Drop
+    private class PicV(val key: String, val id: Int, val from: String, val mime: String, val load: () -> Bitmap?)
+
+    private fun partyView(d: LinearLayout, host: Boolean) {
+        val W = Pal.WHITE; val dim = 0xCCFFFFFF.toInt(); val glassD = 0x22FFFFFF
+        val info = DropService.joinedInfo
+        if (host && Hub.net == null) { partyWait(d, Hub.status.ifBlank { "Opening the party network…" }); return }
+        if (!host && info == null) { partyWait(d, "Joining the party…"); return }
+        val me = NetUtil.deviceName(this)
+        val pics: List<PicV> = if (host) Hub.album.map { p -> PicV("h${p.id}", p.id, p.from, p.mime) { p.uri?.let { u -> Thumbs.local(this, u, p.mime) } } }
+            else info!!.optJSONArray("album")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { j -> val id = j.optInt("id"); PicV("g$id", id, j.optString("from").let { f -> if (f == me) "You" else f }, j.optString("mime")) { Catcher.thumb(DropService.running?.joinNet(), id) } } } }.orEmpty()
+        val friends = if (host) Hub.friendsIn() else info!!.optInt("friends")
+        // stats
+        val stats = row()
+        fun tile(n: String, l: String) = col(8, 10, 8, 10).apply { background = round(glassD, 16f); gravity = Gravity.CENTER_HORIZONTAL
+            addView(text(n, 22f, W, HEAD).apply { gravity = Gravity.CENTER }); addView(text(l, 11f, dim).apply { gravity = Gravity.CENTER }) }
+        stats.addView(tile("$friends", if (friends == 1) "friend in" else "friends in"), LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dpi(4) })
+        stats.addView(tile("${pics.size}", "pics and clips"), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(4); marginEnd = dpi(4) })
+        stats.addView(tile("0 MB", "data used"), LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(4) })
+        d.addView(stats, lp(-1, -2).apply { topMargin = dpi(8) })
+        // who added what
+        if (pics.isNotEmpty()) {
+            val chips = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+            val cr = row()
+            pics.groupingBy { it.from }.eachCount().entries.sortedByDescending { it.value }.forEach { (who, n) ->
+                cr.addView(text("$who · $n", 12f, if (who == "You") Pal.NAVY else W, MED).apply { background = round(if (who == "You") W else 0x2EFFFFFF, 99f); setPadding(dpi(11), dpi(6), dpi(11), dpi(6)) }, lp(-2, -2).apply { marginEnd = dpi(6) })
+            }
+            chips.addView(cr); d.addView(chips, lp(-1, -2).apply { topMargin = dpi(12) })
         }
-        akar.addView(jarak(10)); akar.addView(masukanKode)
-        val status = label(Teks["mencari"], 14f, false, hijau)
-        akar.addView(jarak(10)); akar.addView(status)
-        val daftar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        akar.addView(jarak(8)); akar.addView(daftar)
-        val area = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        akar.addView(jarak(8)); akar.addView(area)
-        setContentView(gulir(akar))
-        val masalah = masalahSiapCari(m)
-        if (masalah != null) {
-            status.text = masalah; status.setTextColor(Color.RED)
-            tombolMasalah(area, masalah) { layarKodeManual() }
+        // the host shows the join code
+        if (host) Hub.net?.let { net ->
+            val c = row().apply { gravity = Gravity.CENTER_VERTICAL; background = round(W, 22f); setPadding(dpi(12), dpi(12), dpi(14), dpi(12)) }
+            c.addView(ImageView(this).apply { setImageBitmap(qr(if (step2) net.url else net.wifiQr)); contentDescription = "Code to join the party" }, lp(dpi(112), dpi(112)))
+            c.addView(col(12, 0, 0, 0).apply {
+                addView(text(if (step2) "Step 2: open the party" else "Friends scan to join", 16f, Pal.NAVY, HEAD))
+                addView(text(if (step2) net.url.removePrefix("http://") + "\nStay connected? Yes. Not secure? Continue to site." else "Sendly: Catch › Scan. iPhone: camera, then step 2.\nWi-Fi: ${net.ssid} · ${net.pass}", 12f, Pal.INK2))
+                addView(text(if (step2) "Back to step 1" else "Show step 2", 13f, Pal.RUST, MED).apply { setPadding(0, dpi(8), 0, dpi(4)); isClickable = true; setOnClickListener { step2 = !step2; refresh() } })
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            d.addView(c, lp(-1, -2).apply { topMargin = dpi(12) })
+        }
+        // the album
+        if (pics.isEmpty()) d.addView(text(if (host) "The album is empty. Add yours, and get friends to scan the code." else "The album is empty. Be the first: tap Add mine.", 14f, dim).apply { gravity = Gravity.CENTER; setPadding(0, dpi(22), 0, dpi(10)) })
+        else {
+            val shown = pics.asReversed().take(24)
+            val grid = android.widget.GridLayout(this).apply { columnCount = 4 }
+            val cell = (resources.displayMetrics.widthPixels - dpi(44) - dpi(4) * 3) / 4
+            shown.forEachIndexed { i, pv ->
+                val last = i == shown.size - 1 && pics.size > shown.size
+                val v = FrameLayout(this).apply { background = round(if (pv.mime.startsWith("video")) 0xFF7FA6C9.toInt() else Pal.crate, 6f); clipToOutline = true }
+                Thumbs.get(pv.key, pv.load)?.let { b -> v.addView(ImageView(this).apply { setImageBitmap(b); scaleType = ImageView.ScaleType.CENTER_CROP }, FrameLayout.LayoutParams(-1, -1)) }
+                if (last) v.addView(text("+${pics.size - shown.size + 1}", 16f, W, HEAD).apply { gravity = Gravity.CENTER; setBackgroundColor(0x8814324A.toInt()) }, FrameLayout.LayoutParams(-1, -1))
+                grid.addView(v, android.widget.GridLayout.LayoutParams().apply { width = cell; height = cell; setMargins(if (i % 4 == 0) 0 else dpi(4), if (i < 4) 0 else dpi(4), 0, 0) })
+            }
+            d.addView(grid, lp(-1, -2).apply { topMargin = dpi(14) })
+        }
+        // progress + buttons
+        val busy = DropService.running?.partyBusy ?: ""
+        val moving = Hub.xfers.filter { it.state == "go" }
+        val msg = when {
+            busy == "adding" -> "Adding yours… ${Hub.xfers.count { !it.incoming && it.state == "ok" }} done · ${Meter.rate(Meter.now())}"
+            busy == "getting" -> "Getting the album… ${Hub.xfers.count { it.incoming && it.state == "ok" }} saved · ${Meter.rate(Meter.now())}"
+            host && moving.isNotEmpty() -> "${moving.size} coming in · ${Meter.rate(Meter.now())}"
+            Hub.status.startsWith("party:") -> Hub.status.removePrefix("party:")
+            else -> ""
+        }
+        if (msg.isNotEmpty()) d.addView(text(msg, 14f, W, MED).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, 0) })
+        val b = row().apply { setPadding(0, dpi(16), 0, 0) }
+        b.addView(pill("Add mine", W, 0x2EFFFFFF) { if (busy.isEmpty()) pickParty() }, LinearLayout.LayoutParams(0, dpi(52), 1f).apply { marginEnd = dpi(6) })
+        if (host) b.addView(pill("End party", Pal.NAVY, W) { stopHost() }, LinearLayout.LayoutParams(0, dpi(52), 1f).apply { marginStart = dpi(6) })
+        else {
+            val left = pics.size - (DropService.running?.gotCount() ?: 0)
+            b.addView(pill(if (left > 0) "Get all $left" else "All caught up", Pal.NAVY, W) { if (busy.isEmpty() && left > 0) DropService.running?.partyGetAll() }, LinearLayout.LayoutParams(0, dpi(52), 2f).apply { marginStart = dpi(6) })
+        }
+        d.addView(b, lp(-1, -2))
+        d.addView(text(if (host) "Up to about 8 phones can join at once." else "Pics land in Pictures › Sendly › ${Hub.partyName}", 12f, dim).apply { gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, 0) })
+        d.addView(text("No more \"send me the pics\" in the group chat.", 15f, W, MED).apply { gravity = Gravity.CENTER; setPadding(0, dpi(18), 0, 0) })
+    }
+    private fun partyWait(d: LinearLayout, msg: String) {
+        d.addView(ProgressBar(this).apply { isIndeterminate = true }, lp(-1, dpi(36)).apply { topMargin = dpi(40) })
+        d.addView(text(msg, 17f, Pal.WHITE, MED).apply { gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, 0) })
+        d.addView(pill("Cancel", Pal.NAVY, Pal.WHITE) { DropService.stop(this); Hub.reset(); show("home") }, lp(-1, dpi(50)).apply { topMargin = dpi(28) })
+    }
+
+    private fun speedCard(net: Hub.Net?): View {
+        val sp = Meter.now(); val after = !Meter.moving && Meter.average > 0   // live while moving, then the batch average
+        val xs = Hub.xfers
+        val peers = xs.filter { it.state == "go" }.map { it.peer }.distinct().size
+        val c = row().apply { gravity = Gravity.CENTER_VERTICAL; background = round(Pal.dropCard, 24f, 0x26FFFFFF, 1f); setPadding(dpi(18), dpi(14), dpi(18), dpi(14)) }
+        val left = col(0, 0, 0, 0)
+        left.addView(text(Meter.rate(if (after) Meter.average else sp), 27f, Pal.WHITE, DISPLAY))
+        val done = xs.sumOf { it.done }; val total = xs.sumOf { it.size.coerceAtLeast(0) }
+        left.addView(text(if (xs.isEmpty()) "Waiting for the first catch" else "${if (peers > 0) "$peers moving · " else if (after) "Average · " else ""}${mb(done)} of ${mb(total)}", 13f, 0xCCFFFFFF.toInt()))
+        c.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
+        if (net != null) c.addView(text(if (Hub.lanKey != null) "Your Wi-Fi" else if (net.freq >= 4900) "5 GHz" else "2.4 GHz", 12f, Pal.navy, MED).apply { background = round(Pal.white, 99f); setPadding(dpi(10), dpi(5), dpi(10), dpi(5)) })
+        return c
+    }
+
+    private fun sheetView(d: LinearLayout) {
+        val info = DropService.joinedInfo ?: run { show("home"); return }
+        val files = info.optJSONArray("files") ?: return
+        val n = files.length(); var total = 0L; var kind = ""
+        for (i in 0 until n) files.getJSONObject(i).let { total += it.optLong("size").coerceAtLeast(0); val m = it.optString("mime").substringBefore('/'); kind = if (i == 0) m else if (kind == m) m else "mix" }
+        val what = when (kind) { "image" -> if (n == 1) "a photo" else "$n photos"; "video" -> if (n == 1) "a video" else "$n videos"; "audio" -> if (n == 1) "a song" else "$n songs"; else -> if (n == 1) "a file" else "$n files" }
+        val c = card(Pal.white).apply { setPadding(dpi(22), dpi(22), dpi(22), dpi(22)) }
+        c.addView(text("${Hub.peerName} wants to drop $what", 22f, Pal.navy, HEAD))
+        c.addView(text("${mb(total)} · about ${maxOf(1, (total / (18L * 1048576)).toInt())} s · no data", 14f, Pal.ink2).apply { setPadding(0, dpi(4), 0, 0) })
+        val names = col(0, dpi(10), 0, 0)
+        for (i in 0 until minOf(n, 5)) names.addView(text("• " + files.getJSONObject(i).optString("name"), 13f, Pal.ink2).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
+        if (n > 5) names.addView(text("…and ${n - 5} more", 13f, Pal.ink2))
+        c.addView(names)
+        val b = row().apply { setPadding(0, dpi(18), 0, 0) }
+        b.addView(pill("No thanks", Pal.navy, Pal.paleBlue) { DropService.stop(this); show("home") }, LinearLayout.LayoutParams(0, dpi(52), 1f).apply { marginEnd = dpi(6) })
+        b.addView(pill("Catch them", Pal.white, Pal.navy) { show("catching"); DropService.running?.catchNow() }, LinearLayout.LayoutParams(0, dpi(52), 2f).apply { marginStart = dpi(6) })
+        c.addView(b, lp(-1, -2))
+        c.addView(text("Nothing lands without your yes.", 12f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, 0) })
+        d.addView(c, lp(-1, -2))
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("autocatch", false)) { intent.removeExtra("autocatch"); d.post { show("catching"); DropService.running?.catchNow() } }
+    }
+
+    private fun moveView(d: LinearLayout, incoming: Boolean) {
+        val st = Hub.status
+        val finished = st == "landed" || st == "partial" || st.startsWith("sent:")
+        // a victory roll only when something really landed; "said no thanks" or "didn't answer" gets a shrug instead
+        val landed = st == "landed" || st == "partial" || st.startsWith("sent:Landed!") || st.startsWith("sent:Note delivered") || Regex("^sent:[1-9]\\d* of ").containsMatchIn(st)
+        if (finished && !landedShown) { landedShown = true
+            if (landed) { owo?.victory(); if (Hub.xfers.any { it.state == "ok" }) { TipJar.happy(this); Love.saved(this) } }
+            else owo?.say(if (st.contains("no thanks")) "Fair enough. Next time!" else "Hmm, no landing this time.") }
+        val title = when {
+            st == "landed" -> "All landed!"
+            st == "partial" -> "Some didn't make it"
+            st.startsWith("sent:") -> st.removePrefix("sent:")
+            incoming -> "Catching from ${Hub.peerName}"
+            else -> st.ifBlank { "Pick what to drop to ${Hub.peerName}" }
+        }
+        d.addView(text(title, 22f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dpi(12)) })
+        if (!incoming && !finished && !sendStarted && Hub.mode == "join" && st.isEmpty()) {   // a phone that lets others send: files or a note
+            d.addView(pill("Pick files", Pal.white, Pal.navy) { pick("send") }, lp(-1, dpi(54)).apply { topMargin = dpi(8) })
+            d.addView(pill("✎ Send a note", Pal.navy, Pal.white) { compose(Hub.peerName) { t -> sendStarted = true; noteMode = true; DropService.running?.sendNote(t); refresh() } }, lp(-1, dpi(54)).apply { topMargin = dpi(12) })
+            d.addView(text("A link, a number, a shopping list… it pops up on their screen, ready to copy.", 12f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, 0) })
+            d.addView(pill("Cancel", Pal.navy, Pal.paleBlue) { DropService.stop(this); Hub.reset(); show("home") }, lp(-1, dpi(50)).apply { topMargin = dpi(20) })
             return
         }
-        var berhentiCari = false
-        m.saatPeers = { peers ->
-            runOnUiThread {
-                if (berhentiCari) return@runOnUiThread
-                daftar.removeAllViews()
-                peers.forEach { peer ->
-                    daftar.addView(tombol(peer.deviceName ?: peer.deviceAddress, false) {
-                        val kode = masukanKode.text.toString().replace(" ", "")
-                        if (kode.length != 6) {
-                            Toast.makeText(this, Teks["kodeManual"], Toast.LENGTH_SHORT).show()
-                        } else {
-                            berhentiCari = true
-                            status.setTextColor(hijau)
-                            status.text = Teks["ditemukan"].format(peer.deviceName ?: peer.deviceAddress)
-                            var sudahTerima = false
-                            m.saatTersambung = { ip ->
-                                if (!sudahTerima && mesin === m) {
-                                    sudahTerima = true
-                                    runOnUiThread { status.text = Teks["tersambung"]; mulaiTerima(ip, kode) }
-                                }
-                            }
-                            m.sambungKe(peer) { pesan -> runOnUiThread {
-                                status.text = pesan; status.setTextColor(Color.RED)
-                                tombolMasalah(area, pesan) { layarKodeManual() }
-                            } }
-                        }
-                    })
-                    daftar.addView(jarak(8))
-                }
-            }
+        if (noteMode) {
+            if (finished) d.addView(pill("Done", Pal.white, Pal.navy) { noteMode = false; Hub.reset(); show("home") }, lp(-1, dpi(52)).apply { topMargin = dpi(16) })
+            else d.addView(pill("Stop", Pal.white, Pal.rust) { noteMode = false; DropService.stop(this); Hub.reset(); show("home") }, lp(-1, dpi(52)).apply { topMargin = dpi(16) })
+            return
         }
-        m.dengarkan()
-        m.mintaPeers()
-        val penangan = Handler(Looper.getMainLooper())
-        val mulai = System.currentTimeMillis()
-        var gagalDitampil = false
-        fun putaranCari() {
-            if (mesin !== m || berhentiCari) return
-            if ((System.currentTimeMillis() - mulai) / 1000 >= BATAS_CARI_DETIK) {
-                if (daftar.childCount == 0) {
-                    status.text = Teks["tidakDitemukan"]; status.setTextColor(Color.RED)
-                    tombolMasalah(area, Teks["tidakDitemukan"]) { layarKodeManual() }
-                }
+        if (!finished || landed) d.addView(speedCard(null))   // nothing flew: no speed to show
+        val list = card(Pal.glass).apply { setPadding(dpi(16), dpi(12), dpi(16), dpi(6)) }
+        Hub.xfers.filter { it.incoming == incoming }.take(60).forEach { list.addView(xRow(it)) }
+        if (list.childCount > 0) d.addView(list, lp(-1, -2).apply { topMargin = dpi(12) })
+        if (finished) {
+            val b = row().apply { setPadding(0, dpi(16), 0, 0) }
+            val first = Hub.xfers.firstOrNull { it.incoming && it.uri != null }
+            if (incoming && first != null) b.addView(pill("Open", Pal.navy, Pal.white) { openLanded(first) }, LinearLayout.LayoutParams(0, dpi(52), 1f).apply { marginEnd = dpi(6) })
+            b.addView(pill("Done", Pal.white, Pal.navy) { Hub.reset(); show("home") }, LinearLayout.LayoutParams(0, dpi(52), 1f).apply { marginStart = dpi(6) })
+            d.addView(b, lp(-1, -2))
+            if (incoming) d.addView(text("Saved in Pictures, Movies, Music or Download › Sendly", 12f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(10), 0, 0) })
+        } else d.addView(pill("Stop", Pal.white, Pal.rust) { DropService.stop(this); Hub.reset(); show("home") }, lp(-1, dpi(52)).apply { topMargin = dpi(16) })
+    }
+
+    private fun waitView(d: LinearLayout, msg: String) {
+        d.addView(ProgressBar(this).apply { isIndeterminate = true }, lp(-1, dpi(36)))
+        d.addView(text(msg, 17f, Pal.navy, MED).apply { gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, 0) })
+        d.addView(pill("Cancel", Pal.navy, Pal.white) { DropService.stop(this); Hub.reset(); show("home") }, lp(-1, dpi(50)).apply { topMargin = dpi(28) })
+    }
+
+    private fun openLanded(x: Hub.Xfer) {
+        try { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(x.uri, x.mime.ifBlank { "*/*" }).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+        catch (_: Exception) { say("Find it in your gallery or Files app, in the Sendly folder.") }
+    }
+
+    private fun stopHost() {
+        val moving = Hub.xfers.any { it.state == "go" }
+        val party = screen == "party"
+        fun go() {
+            val saved = Hub.album.count { it.from != "You" }; val name = Hub.partyName
+            DropService.stop(this); Hub.reset(); Thumbs.clear(); show("home")
+            if (party) say(if (saved > 0) "Party saved! $saved pics from friends are in Pictures › Sendly › $name" else "Party over. Thanks for flying Sendly.")
+        }
+        if (party && !moving) ask("End the party?", "Friends can't add or get pics after this. Everything they sent stays on your phone.", Choice("Keep partying", true), Choice("End party") { go() })
+        else if (!moving) go() else ask("Files are still flying", "Stop anyway?", Choice("Keep going", true), Choice("Stop") { go() })
+    }
+
+    @Deprecated("back") override fun onBackPressed() {
+        if (Tour.back()) return
+        when (screen) {
+            "home" -> @Suppress("DEPRECATION") super.onBackPressed()
+            "drop", "catchhost", "party" -> stopHost()
+            "partyguest" -> ask("Leave the party?", "You keep everything you already got.", Choice("Stay", true), Choice("Leave") { DropService.stop(this); Hub.reset(); show("home") })
+            "catch" -> show("home")
+            else -> if (Hub.xfers.any { it.state == "go" }) moveTaskToBack(true) else { DropService.stop(this); Hub.reset(); show("home") }
+        }
+    }
+
+    /** computers running DROP for PC on this Wi-Fi: tap one to send it files */
+    private fun pcCards() {
+        val slot = pcSlot ?: return
+        val pcs = Lan.nearby(); val sig = pcs.joinToString { it.ip + it.name }
+        if (sig == pcSeen) return
+        pcSeen = sig; slot.removeAllViews()
+        if (pcs.isEmpty()) return
+        val card = card(Pal.glass).apply { setPadding(dpi(16), dpi(12), dpi(10), dpi(6)); background = round(Pal.glass, 26f, Pal.edge, 1f) }
+        card.addView(text("COMPUTERS ON THIS WI-FI", 11f, Pal.ink2, MED).apply { letterSpacing = 0.12f })
+        pcs.forEach { p -> card.addView(row().apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(8), 0, dpi(8)); isClickable = true; contentDescription = "Send files to ${p.name}"
+            addView(text("💻", 22f, Pal.navy), lp(dpi(40), -2))
+            addView(col(0, 0, 0, 0).apply { addView(text(p.name, 16f, Pal.navy, HEAD).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }); addView(text("Tap to send files", 12f, Pal.ink2)) }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(FrameLayout(context).apply { addView(Icon(context, "pen", Pal.WHITE, 20), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)); contentDescription = "Send a note to ${p.name}"
+                background = round(Pal.rust, 99f); isClickable = true; setOnClickListener { compose(p.name) { t -> val q = Lan.pcs[p.ip] ?: return@compose say("That computer went quiet. Is DROP still open on it?")
+                    Hub.xfers.clear(); landedShown = false; noteMode = true; show("sending"); Lan.sendNote(this@MainActivity, q, t) } } }, LinearLayout.LayoutParams(dpi(40), dpi(40)).apply { marginEnd = dpi(10) })
+            addView(Icon(context, "next", Pal.navy, 18))
+            setOnClickListener { pick("pc:" + p.ip) } }) }
+        slot.addView(card, lp(-1, -2).apply { topMargin = dpi(12) })
+    }
+
+    // someone asks to send to this phone
+    private fun offers() {
+        val o = Hub.offers.values.firstOrNull { it.state == "wait" && it.id !in shownOffers } ?: return
+        shownOffers += o.id
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("autoaccept", false)) { o.state = "yes"; Hub.changed(); return }   // test hook
+        if (o.text.isNotEmpty()) {
+            watchGone(o, ask("${o.from.replaceFirstChar { it.uppercase() }} wants to send you a note", "Nothing shows without your yes.",
+                Choice("Read it", true) { o.state = "yes"; Hub.changed(); showNote(o.from, o.text) },
+                Choice("No thanks") { o.state = "no"; Hub.changed() }, cancelable = false))
+            return
+        }
+        val names = o.files.take(4).joinToString("\n") { "• " + it.first } + if (o.files.size > 4) "\n…and ${o.files.size - 4} more" else ""
+        watchGone(o, ask("${o.from.replaceFirstChar { it.uppercase() }} wants to drop ${o.files.size} ${if (o.files.size == 1) "file" else "files"}", "${mb(o.total)} · no data\n\n$names",
+            Choice("Catch them", true) {
+                if (o.lan && Hub.mode == "") { Hub.xfers.clear(); Hub.peerName = o.from; Hub.status = ""; landedShown = false; show("catching") }   // from a computer: watch it land
+                o.state = "yes"; Hub.changed() },
+            Choice("No thanks") { o.state = "no"; Hub.changed() }, cancelable = false))
+    }
+
+    /** the sender stopped asking (closed the app, walked off, gave up): close the question instead of leaving a dead yes on screen */
+    private fun watchGone(o: Hub.Offer, d: android.app.Dialog) {
+        val h = android.os.Handler(mainLooper)
+        h.postDelayed(object : Runnable { override fun run() {
+            if (!d.isShowing || o.state != "wait") return
+            if (System.currentTimeMillis() - o.seen > 15_000) {
+                o.state = "gone"; Hub.changed(); d.dismiss()
+                getSystemService(android.app.NotificationManager::class.java).cancel(3)
+                say("${o.from.replaceFirstChar { it.uppercase() }} stopped waiting, so that question closed.")
                 return
             }
-            m.cariPerangkat { pesan -> runOnUiThread {
-                if (!gagalDitampil && !berhentiCari) {
-                    gagalDitampil = true
-                    status.text = pesan; status.setTextColor(Color.RED)
-                    tombolMasalah(area, pesan) { layarKodeManual() }
-                }
-            } }
-            m.mintaPeers()
-            penangan.postDelayed({ putaranCari() }, 5000)
-        }
-        putaranCari()
+            h.postDelayed(this, 2000)
+        } }, 2000)
     }
 
-    // Android < 13: discoverPeers hanya menemukan peer bila izin lokasi
-    // diberikan DAN layanan lokasi menyala. Tanpa cek ini penerima diam
-    // selamanya di "Mencari..." (bug uji Riel, penerima Android 8).
-    private fun lokasiMenyala(): Boolean {
-        if (Build.VERSION.SDK_INT >= 33) return true
-        return try {
-            val lm = getSystemService(LOCATION_SERVICE) as LocationManager
-            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
-                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
-        } catch (e: Exception) { true }
+    // ------------------------------------------------------------------ themed sheets (no grey system boxes)
+    private class Choice(val label: String, val main: Boolean = false, val go: () -> Unit = {})
+    private fun ask(title: String?, msg: String?, vararg cs: Choice, cancelable: Boolean = true, extra: View? = null, typing: Boolean = false): android.app.Dialog {
+        val (dlg, box) = openSheet()
+        title?.let { box.addView(label(it, 20f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER }, lp(-1, -2)) }
+        msg?.let { box.addView(label(it, 15f, Pal.ink2).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.3f) }, lp(-1, -2).apply { topMargin = dpi(8) }) }
+        extra?.let { box.addView(it, lp(-1, -2).apply { topMargin = dpi(14) }) }
+        cs.forEach { c -> box.addView(sheetBtn(c.label, c.main) { dlg.dismiss(); c.go() }, lp(-1, -2).apply { topMargin = dpi(12) }) }
+        dlg.setCancelable(cancelable)
+        if (typing) dlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        dlg.show(); return dlg
     }
-    private fun masalahSiapCari(m: Mesin): String? = when {
-        !m.wifiMenyala() -> Teks["wifiMati"]
-        izinDiperlukan().isNotEmpty() -> Teks["izinKurang"]
-        !lokasiMenyala() -> Teks["lokasiMati"]
-        else -> null
-    }
-    private fun tombolMasalah(area: LinearLayout, masalah: String, cobaLagi: () -> Unit) {
-        area.removeAllViews()
-        if (masalah == Teks["izinKurang"]) {
-            area.addView(tombol(Teks["beriIzin"], true) { mintaIzin { cobaLagi() } })
-            area.addView(jarak(10))
-        }
-        if (masalah == Teks["lokasiMati"]) {
-            area.addView(tombol(Teks["bukaPengaturanLokasi"], true) {
-                try { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
-                catch (e: Exception) { /* pengaturan tidak tersedia */ }
-            })
-            area.addView(jarak(10))
-        }
-        area.addView(tombol(Teks["cobaLagi"], false) { cobaLagi() })
-        area.addView(jarak(10))
-        area.addView(tombol(Teks["kodeManual"], false) { mesin?.putuskan(); layarKodeManual() })
+    /** a typing box in the sheet's colours */
+    private fun field(hintText: String, start: String = "", lines: Int = 1) = android.widget.EditText(this).apply {
+        hint = Lang.t(this@MainActivity, hintText); setText(start); textSize = 16f; setTextColor(Pal.navy); setHintTextColor(Pal.ink2); typeface = MED
+        background = round(Pal.paleBlue, 16f); setPadding(dpi(16), dpi(14), dpi(16), dpi(14))
+        if (lines > 1) { minLines = lines; maxLines = 8; gravity = Gravity.TOP or Gravity.START
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES }
+        else setSingleLine()
     }
 
-    private fun sambungKePengirim(namaLawan: String, kode: String) {
-        val m = Mesin(this); mesin = m
-        val akar = kolom()
-        akar.addView(kepala(Teks["terima"]) { m.putuskan(); layarBeranda() })
-        val status = label(Teks["mencari"], 15f, false, hijau)
-        akar.addView(jarak(16)); akar.addView(status)
-        val area = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        akar.addView(jarak(16)); akar.addView(area)
-        setContentView(gulir(akar))
-        val masalah = masalahSiapCari(m)
-        if (masalah != null) {
-            status.text = masalah; status.setTextColor(Color.RED)
-            tombolMasalah(area, masalah) { sambungKePengirim(namaLawan, kode) }
-            return
-        }
-        var sudahSambung = false
-        var sudahTerima = false
-        var gagal = false
-        val mulai = System.currentTimeMillis()
-        val penangan = Handler(Looper.getMainLooper())
-        fun detik() = ((System.currentTimeMillis() - mulai) / 1000).toInt()
-        fun tampilGagal(pesan: String) {
-            if (gagal || sudahTerima || mesin !== m) return
-            gagal = true
-            status.text = pesan; status.setTextColor(Color.RED)
-            tombolMasalah(area, pesan) { sambungKePengirim(namaLawan, kode) }
-        }
-        m.saatTersambung = { ip ->
-            if (!sudahTerima && mesin === m) {
-                sudahTerima = true
-                runOnUiThread { status.text = Teks["tersambung"]; mulaiTerima(ip, kode) }
-            }
-        }
-        m.saatPeers = { peers ->
-            if (!sudahSambung && !gagal && mesin === m) {
-                val i = pilihPeer(peers.map { it.deviceName ?: "" }, namaLawan, detik())
-                if (i >= 0) {
-                    sudahSambung = true
-                    val target = peers[i]
-                    runOnUiThread {
-                        status.setTextColor(hijau)
-                        status.text = Teks["ditemukan"].format(target.deviceName ?: namaLawan)
-                    }
-                    m.sambungKe(target) { pesan ->
-                        sudahSambung = false
-                        runOnUiThread { tampilGagal(pesan) }
-                    }
-                }
-            }
-        }
-        m.dengarkan()
-        m.mintaPeers()
-        // discoverPeers sekali jalan dan berhenti sendiri; ulangi berkala,
-        // beri batas 30 detik lalu tampilkan jalan keluar, jangan diam.
-        fun putaranCari() {
-            if (mesin !== m || sudahSambung || sudahTerima || gagal) return
-            if (detik() >= BATAS_CARI_DETIK) { tampilGagal(Teks["tidakDitemukan"]); return }
-            m.cariPerangkat { pesan -> runOnUiThread { tampilGagal(pesan) } }
-            m.mintaPeers()
-            penangan.postDelayed({ putaranCari() }, 5000)
-        }
-        putaranCari()
+    // ------------------------------------------------------------------ notes
+    private var noteMode = false        // the send screen is carrying a note, not files
+    private var sendStarted = false     // files or a note already on their way to a phone that lets others send
+
+    /** write a note (or paste a link) for [to] */
+    private fun compose(to: String, go: (String) -> Unit) {
+        val box = field("A link, a number, a shopping list…", lines = 3)
+        ask("Note for $to", null, Choice("Send", true) { box.text.toString().trim().let { if (it.isNotEmpty()) go(it) else say("Write something first.") } },
+            Choice("Cancel"), extra = box, typing = true)
+        box.requestFocus()
     }
 
-
-    private fun sambungKeGrup(ssid: String, sandi: String, kode: String) {
-        val m = Mesin(this); mesin = m
-        val akar = kolom()
-        akar.addView(kepala(Teks["terima"]) { m.putuskan(); layarBeranda() })
-        val status = label(Teks["menyambungGrup"].format(ssid), 15f, false, hijau)
-        akar.addView(jarak(16)); akar.addView(status)
-        val area = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        akar.addView(jarak(16)); akar.addView(area)
-        setContentView(gulir(akar))
-        val masalah = masalahSiapCari(m)
-        if (masalah != null) {
-            status.text = masalah; status.setTextColor(Color.RED)
-            tombolMasalah(area, masalah) { sambungKeGrup(ssid, sandi, kode) }
-            return
-        }
-        var sudahTerima = false
-        m.sambungWifiGrup(ssid, sandi,
-            status = { pesan -> runOnUiThread { status.setTextColor(hijau); status.text = pesan } },
-            sukses = { kandidat ->
-                if (!sudahTerima && mesin === m) {
-                    sudahTerima = true
-                    runOnUiThread {
-                        status.text = Teks["menghubungiPengirim"].format(kandidat.first(), 1, kandidat.size * 3)
-                        mulaiTerima(kandidat, kode)
-                    }
-                }
-            },
-            galat = { pesan -> runOnUiThread {
-                status.text = pesan; status.setTextColor(Color.RED)
-                tombolMasalah(area, pesan) { sambungKeGrup(ssid, sandi, kode) }
-            } })
+    /** a note that landed: read it, copy it, open its link */
+    private fun showNote(from: String, note: String) {
+        val link = Regex("https?://\\S+").find(note)?.value
+        val body = label(note, 16f, Pal.navy).apply { setTextIsSelectable(true); setLineSpacing(0f, 1.25f); background = round(Pal.paleBlue, 16f); setPadding(dpi(16), dpi(14), dpi(16), dpi(14)) }
+        val cs = listOfNotNull(
+            Choice("Copy", true) { getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("note", note)); say("Copied.") },
+            link?.let { Choice("Open link") { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } catch (_: Exception) { say("No app here opens that link.") } } },
+            Choice("Close"))
+        ask("✉ Note from ${from.replaceFirstChar { it.uppercase() }}", null, *cs.toTypedArray(), extra = ScrollView(this).apply { addView(body) })
     }
 
-    private fun mulaiTerima(ip: String, kode: String) = mulaiTerima(listOf(ip), kode)
-
-    private fun mulaiTerima(kandidat: List<String>, kode: String) {
-        val m = mesin ?: return
-        val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Sendly")
-        val akar = kolom()
-        akar.addView(kepala(Teks["menerima"]) { m.putuskan(); layarBeranda() })
-        val status = label(Teks["menghubungiPengirim"].format(kandidat.first(), 1, kandidat.size * 3), 15f, false, hijau)
-        akar.addView(jarak(14)); akar.addView(status)
-        setContentView(gulir(akar))
-        catatSesiBelum("terima", 0)
-        m.terimaBerkas(kandidat, kode, folder, kabarTransfer(status, arahKirim = false))
+    // ------------------------------------------------------------------ little builders
+    private fun lp(w: Int, h: Int) = LinearLayout.LayoutParams(w, h)
+    private fun dpi(v: Int) = (this as android.content.Context).dpi(v)
+    private fun col(l: Int, t: Int, r: Int, b: Int) = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(l), dpi(t), dpi(r), dpi(b)) }
+    private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+    private fun card(bg: Int) = col(0, 0, 0, 0).apply { background = round(bg, 26f) }
+    private fun text(s: String, sp: Float, color: Int, tf: android.graphics.Typeface? = null) = TextView(this).apply {
+        text = Lang.t(this@MainActivity, s); textSize = sp; setTextColor(color); tf?.let { typeface = it }
     }
-
-    // ---------- Kemajuan + selesai (dipakai kirim & terima) ----------
-    private fun kabarTransfer(statusAwal: TextView, arahKirim: Boolean): KabarTransfer {
-        var persenView: TextView? = null
-        var bilah: ProgressBar? = null
-        var detail: TextView? = null
-        var antrean: LinearLayout? = null
-        var layarSudah = false
-        fun tampilkanLayarKemajuan() {
-            if (layarSudah) return; layarSudah = true
-            val akar = kolom()
-            akar.addView(kepala(if (arahKirim) Teks["mengirim"] else Teks["menerima"]))
-            persenView = label("0%", 44f, true).apply { gravity = Gravity.CENTER }
-            akar.addView(jarak(18)); akar.addView(persenView)
-            bilah = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                max = 100; progressTintList = android.content.res.ColorStateList.valueOf(hijau)
-            }
-            akar.addView(jarak(10)); akar.addView(bilah)
-            detail = label("", 14f, false, redup).apply { gravity = Gravity.CENTER }
-            akar.addView(jarak(10)); akar.addView(detail)
-            akar.addView(jarak(16))
-            akar.addView(label(Teks["antrean"], 17f, true))
-            antrean = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            akar.addView(antrean)
-            akar.addView(jarak(20))
-            akar.addView(tombol(Teks["batal"], false) { mesin?.putuskan(); layarBeranda() })
-            setContentView(gulir(akar))
-        }
-        return object : KabarTransfer {
-            override fun status(pesan: String) = runOnUiThread {
-                tampilkanLayarKemajuan(); detail?.text = pesan
-            }
-            override fun kemajuan(namaBerkas: String, terkirimTotal: Long, totalSemua: Long, kecepatanBps: Long) =
-                runOnUiThread {
-                    tampilkanLayarKemajuan()
-                    if (totalSemua > 0) {
-                        val persen = (terkirimTotal * 100 / totalSemua).toInt()
-                        persenView?.text = "$persen%"
-                        bilah?.progress = persen
-                        val sisa = if (kecepatanBps > 0) (totalSemua - terkirimTotal) / kecepatanBps else 0
-                        detail?.text = "$namaBerkas\n${formatUkuran(terkirimTotal)} / ${formatUkuran(totalSemua)} • " +
-                            "${formatUkuran(kecepatanBps)}/s • ${Teks["sisaWaktu"]} ${sisa}s"
-                    } else {
-                        persenView?.text = formatUkuran(terkirimTotal)
-                        bilah?.isIndeterminate = true
-                        detail?.text = "$namaBerkas\n${formatUkuran(kecepatanBps)}/s"
-                    }
-                }
-            override fun berkasSelesai(nama: String, ukuran: Long, arah: String, lawan: String) = runOnUiThread {
-                catatRiwayat(EntriRiwayat(nama, ukuran, arah, lawan, System.currentTimeMillis()))
-                antrean?.addView(label("✓ $nama (${formatUkuran(ukuran)})", 14f, false, hijau))
-            }
-            override fun selesaiSemua(jumlah: Int) = runOnUiThread {
-                hapusSesiBelum(if (arahKirim) "kirim" else "terima")
-                mesin?.putuskan(); mesin = null
-                val akar = kolom()
-                akar.addView(jarak(30))
-                akar.addView(label("✓", 64f, true, hijau).apply { gravity = Gravity.CENTER })
-                akar.addView(label(Teks["selesai"], 26f, true).apply { gravity = Gravity.CENTER })
-                akar.addView(label(
-                    if (arahKirim) Teks["terkirim"].format(jumlah) else Teks["diterima"].format(jumlah),
-                    16f, false, redup).apply { gravity = Gravity.CENTER })
-                if (!arahKirim) akar.addView(label("Download/Sendly", 13f, false, redup).apply { gravity = Gravity.CENTER })
-                akar.addView(jarak(26))
-                akar.addView(tombol(Teks["selesai"], true) { terpilih.clear(); layarBeranda() })
-                akar.addView(jarak(10))
-                akar.addView(tombol(Teks["kirimLain"], false) { terpilih.clear(); layarPilihFile() })
-                setContentView(gulir(akar))
-            }
-            override fun galat(pesan: String) = runOnUiThread {
-                mesin?.putuskan(); mesin = null
-                AlertDialog.Builder(this@MainActivity)
-                    .setMessage(pesan)
-                    .setPositiveButton(Teks["cobaLagi"]) { _, _ -> layarBeranda() }
-                    .setCancelable(false).show()
-            }
+    private fun pill(s: String, fg: Int, bg: Int, go: () -> Unit) = Button(this).apply {
+        text = Lang.t(this@MainActivity, s); isAllCaps = false; textSize = 15f; setTextColor(fg); typeface = MED; background = round(bg, 99f); stateListAnimator = null
+        setOnClickListener { go() }
+    }
+    private fun tip(h: String, b: String, bg: Int) = col(12, 10, 12, 10).apply {
+        background = round(bg, 16f); addView(text(h, 13f, Pal.navy, HEAD)); addView(text(b, 12f, Pal.navy))
+    }
+    private fun bigCard(title: String, sub: String, icon: String, bg: Int, fg: Int, wide: Boolean = false, go: () -> Unit) = col(18, 20, 16, 20).apply {
+        background = round(bg, 26f); isClickable = true; isFocusable = true; contentDescription = "$title. $sub"
+        foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33000000), null, round(Color.BLACK, 26f))
+        val plain = bg == Pal.white
+        background = round(bg, 26f, if (plain) Pal.edge else 0x26FFFFFF, 1f); elevation = dp(if (Pal.dark) 2f else 7f)
+        if (!plain && Pal.dark) outlineSpotShadowColor = 0xFF6F8CFF.toInt()
+        addView(FrameLayout(context).apply {   // the icon sits in a little badge
+            background = round(if (plain) Pal.palePeach else 0x26FFFFFF, 99f)
+            addView(Icon(context, icon, if (plain) Pal.rust else Pal.WHITE, 26), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        }, lp(dpi(48), dpi(48)))
+        addView(text(title, if (wide) 21f else 25f, fg, DISPLAY).apply { setPadding(0, dpi(10), 0, 0) })
+        addView(text(sub, 13f, if (plain) Pal.ink2 else 0xDDFFFFFF.toInt()))
+        setOnClickListener { go() }
+    }
+    private fun bar(page: LinearLayout, title: String, light: Boolean = false) {
+        val r = row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dpi(6)) }
+        r.addView(FrameLayout(this).apply {
+            background = round(if (light) 0x26FFFFFF else Pal.glass, 99f, if (light) 0 else Pal.edge, 1f); isClickable = true; contentDescription = "Back"
+            addView(Icon(context, "back", if (light) Pal.WHITE else Pal.navy, 22), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            @Suppress("DEPRECATION") setOnClickListener { onBackPressed() }
+        }, lp(dpi(44), dpi(44)))
+        r.addView(col(12, 0, 0, 0).apply {
+            addView(text(title, 24f, if (light) Pal.WHITE else Pal.navy, DISPLAY).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+            if (light) addView(text("Party Drop", 12f, 0xCCFFFFFF.toInt()))
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        page.addView(r)
+    }
+    private fun fileRow(name: String, sub: String, x: Hub.Xfer?, frac: Float, state: String?): View {
+        val r = row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dpi(6), 0, dpi(8)) }
+        val (kind, tint) = kindOf(x?.mime, name)
+        r.addView(text(kind, 10f, Pal.WHITE, HEAD).apply { gravity = Gravity.CENTER; background = round(tint, 10f); letterSpacing = 0.04f }, lp(dpi(38), dpi(34)).apply { marginEnd = dpi(12) })
+        val mid = col(0, 0, 0, 0)
+        mid.addView(text(name, 14f, Pal.navy, MED).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
+        if (frac >= 0) {
+            val track = FrameLayout(this).apply { background = round(Pal.track, 3f) }
+            track.addView(View(this).apply { background = round(if (state == "ok") Pal.greenBar else if (state == "fail") Pal.rust else Pal.orange, 3f) },
+                FrameLayout.LayoutParams(0, -1).also { lpp -> track.post { lpp.width = (track.width * frac.coerceIn(0f, 1f)).toInt(); track.getChildAt(0)?.layoutParams = lpp } })
+            mid.addView(track, lp(-1, dpi(6)).apply { topMargin = dpi(6) })
+        } else mid.addView(text(sub, 12f, Pal.ink2))
+        r.addView(mid, LinearLayout.LayoutParams(0, -2, 1f))
+        if (state != null) r.addView(text(sub, 12f, if (state == "ok") Pal.green else if (state == "fail") Pal.rust else Pal.ink2, MED).apply { setPadding(dpi(10), 0, 0, 0) })
+        return r
+    }
+    /** A little coloured chip saying what kind of file it is */
+    private fun kindOf(mime: String?, name: String): Pair<String, Int> {
+        val m = mime ?: ""; val e = name.substringAfterLast('.', "").lowercase()
+        return when {
+            m.startsWith("image") || e in setOf("jpg", "jpeg", "png", "webp", "heic", "gif") || name.endsWith(" photos") || name.endsWith(" party pics") -> "PIC" to 0xFF3D8BD9.toInt()
+            name.endsWith(" videos") -> "VID" to 0xFFD9541A.toInt()
+            name.endsWith(" songs") -> "MP3" to 0xFF8B5CF6.toInt()
+            m.startsWith("video") || e in setOf("mp4", "mkv", "mov", "3gp", "webm", "avi") -> "VID" to 0xFFD9541A.toInt()
+            m.startsWith("audio") || e in setOf("mp3", "m4a", "aac", "ogg", "wav", "flac", "opus") -> "MP3" to 0xFF8B5CF6.toInt()
+            e == "apk" || m == "application/vnd.android.package-archive" -> "APP" to 0xFF2F9E6A.toInt()
+            e == "zip" || e == "rar" || e == "7z" -> "ZIP" to 0xFFB97E3C.toInt()
+            name.endsWith(" files") -> "ALL" to 0xFF4A6275.toInt()
+            e.isNotEmpty() && e.length <= 4 -> e.uppercase() to 0xFF5B6B8C.toInt()
+            else -> "FILE" to 0xFF5B6B8C.toInt()
         }
     }
-
-    // ---------- Pengaturan ----------
-    private fun layarPengaturan() {
-        val akar = kolom()
-        akar.addView(kepala(Teks["pengaturan"]) { layarBeranda() })
-        akar.addView(jarak(14))
-        akar.addView(label(Teks["tema"], 17f, true))
-        val temaBaris = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("gelap" to Teks["gelap"], "terang" to Teks["terang"], "sistem" to Teks["sistem"]).forEach { (nilai, nama) ->
-            temaBaris.addView(tombol(nama, Pref.tema(this) == nilai) {
-                Pref.buka(this).edit().putString("tema", nilai).apply()
-                terapkanTema(); layarPengaturan()
-            }.apply {
-                textSize = 14f; minHeight = dp(46)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-        }
-        akar.addView(jarak(6)); akar.addView(temaBaris)
-        akar.addView(jarak(18))
-        akar.addView(label(Teks["bahasa"], 17f, true))
-        val bahasaBaris = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf("id" to "Bahasa Indonesia", "en" to "English").forEach { (nilai, nama) ->
-            bahasaBaris.addView(tombol(nama, Pref.bahasa(this) == nilai) {
-                Pref.buka(this).edit().putString("bahasa", nilai).apply()
-                Teks.bahasa = nilai; layarPengaturan()
-            }.apply {
-                textSize = 14f; minHeight = dp(46)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-        }
-        akar.addView(jarak(6)); akar.addView(bahasaBaris)
-        akar.addView(jarak(18))
-        akar.addView(label(Teks["namaPerangkat"], 17f, true))
-        val masukanNama = EditText(this).apply {
-            setText(Pref.nama(this@MainActivity)); setTextColor(teksWarna); textSize = 16f
-        }
-        akar.addView(masukanNama)
-        akar.addView(tombol(Teks["simpan"], false) {
-            Pref.buka(this).edit().putString("nama", masukanNama.text.toString().ifBlank { android.os.Build.MODEL }).apply()
-            Toast.makeText(this, Teks["selesai"], Toast.LENGTH_SHORT).show()
-        })
-        akar.addView(jarak(18))
-        akar.addView(label(Teks["folderSimpan"], 17f, true))
-        akar.addView(label("Download/Sendly", 14f, false, redup))
-        akar.addView(jarak(18))
-        akar.addView(label(Teks["tentang"], 17f, true))
-        akar.addView(label(Teks["tentangIsi"], 14f, false, redup))
-        setContentView(gulir(akar))
+    private fun xRow(x: Hub.Xfer): View {
+        val f = if (x.size > 0) x.done.toFloat() / x.size else if (x.state == "ok") 1f else 0f
+        val sub = when (x.state) { "ok" -> "Landed"; "fail" -> "Missed"; else -> "${(f * 100).toInt()}%" }
+        return fileRow(x.name, sub, x, f, x.state)
     }
+    private fun qr(s: String) = qrCache.getOrPut(s) {
+        val n = 600
+        val m = QRCodeWriter().encode(s, BarcodeFormat.QR_CODE, n, n, mapOf(EncodeHintType.MARGIN to 1, EncodeHintType.CHARACTER_SET to "UTF-8"))
+        val px = IntArray(n * n) { if (m[it % n, it / n]) Pal.NAVY else Pal.WHITE }
+        Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888)
+    }
+    /** where view v sits, in overlay o's coordinates */
+    private fun rectIn(o: View, v: View): android.graphics.RectF? {
+        if (!v.isAttachedToWindow || v.width == 0) return null
+        val a = IntArray(2); val b = IntArray(2); v.getLocationInWindow(a); o.getLocationInWindow(b)
+        return android.graphics.RectF((a[0] - b[0]).toFloat(), (a[1] - b[1]).toFloat(), (a[0] - b[0] + v.width).toFloat(), (a[1] - b[1] + v.height).toFloat())
+    }
+    private fun say(s: String) = Toast.makeText(this, Lang.t(this, s), Toast.LENGTH_LONG).show()
+
+    /** data jokes only where data is costly */
+    private fun footer() = if (Region.dataCostly(this)) "Zero bars. Zero data. Zero problems." else "Your files, straight across. No cloud, no wait."
 }
