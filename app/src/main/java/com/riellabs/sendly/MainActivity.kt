@@ -296,15 +296,15 @@ class MainActivity : Activity() {
                             val cell = (resources.displayMetrics.widthPixels - dpi(48) - dpi(12)) / 3
                             items.chunked(3).forEach { chunk ->
                                 val r = row()
-                                chunk.forEachIndexed { i, it ->
-                                    val on = it.uri in selMedia
+                                chunk.forEachIndexed { i, m ->
+                                    val on = m.uri in selMedia
                                     val fr = FrameLayout(this).apply {
-                                        isClickable = true; contentDescription = it.name
+                                        isClickable = true; contentDescription = m.name
                                         background = round(if (on) Pal.dropCard else Pal.paleBlue, 12f); setPadding(dpi(2), dpi(2), dpi(2), dpi(2))
                                         val iv = ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-                                        addView(iv, FrameLayout.LayoutParams(-1, -1)); thumbInto(iv, it, false)
+                                        addView(iv, FrameLayout.LayoutParams(-1, -1)); thumbInto(iv, m, false)
                                         addView(checkBadge(on), FrameLayout.LayoutParams(dpi(24), dpi(24), Gravity.TOP or Gravity.END).apply { topMargin = dpi(5); marginEnd = dpi(5) })
-                                        setOnClickListener { if (on) selMedia.remove(it.uri) else selMedia[it.uri] = it.size; fill(); refreshFooter() }
+                                        setOnClickListener { if (on) selMedia.remove(m.uri) else selMedia[m.uri] = m.size; fill(); refreshFooter() }
                                     }
                                     r.addView(fr, LinearLayout.LayoutParams(cell, cell).apply { if (i > 0) marginStart = dpi(6) })
                                 }
@@ -313,19 +313,19 @@ class MainActivity : Activity() {
                             content.addView(ScrollView(this).apply { addView(grid) }, LinearLayout.LayoutParams(-1, dpi(380)))
                         } else {
                             val list = col(0, 0, 0, 0)
-                            for (it in items) {
-                                val on = it.uri in selMedia
+                            for (m in items) {
+                                val on = m.uri in selMedia
                                 list.addView(row().apply {
                                     gravity = Gravity.CENTER_VERTICAL; background = round(if (on) Pal.paleBlue else Pal.white, 16f, Pal.edge, 1f)
-                                    setPadding(dpi(10), dpi(8), dpi(12), dpi(8)); isClickable = true; contentDescription = it.name
+                                    setPadding(dpi(10), dpi(8), dpi(12), dpi(8)); isClickable = true; contentDescription = m.name
                                     val iv = ImageView(this@MainActivity).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = round(Pal.paleBlue, 10f) }
-                                    addView(iv, lp(dpi(72), dpi(54)).apply { marginEnd = dpi(12) }); thumbInto(iv, it, true)
+                                    addView(iv, lp(dpi(72), dpi(54)).apply { marginEnd = dpi(12) }); thumbInto(iv, m, true)
                                     addView(col(0, 0, 0, 0).apply {
-                                        addView(text(it.name, 14f, Pal.navy, MED).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
-                                        addView(text("${durText(it.dur)} · ${mb(it.size)}", 12f, Pal.ink2))
+                                        addView(text(m.name, 14f, Pal.navy, MED).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
+                                        addView(text("${durText(m.dur)} · ${mb(m.size)}", 12f, Pal.ink2))
                                     }, LinearLayout.LayoutParams(0, -2, 1f))
                                     addView(checkBadge(on), lp(dpi(24), dpi(24)))
-                                    setOnClickListener { if (on) selMedia.remove(it.uri) else selMedia[it.uri] = it.size; fill(); refreshFooter() }
+                                    setOnClickListener { if (on) selMedia.remove(m.uri) else selMedia[m.uri] = m.size; fill(); refreshFooter() }
                                 }, lp(-1, -2).apply { topMargin = dpi(8) })
                             }
                             content.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, dpi(380)))
