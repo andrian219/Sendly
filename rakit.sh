@@ -6,13 +6,13 @@ export JAVA_HOME="$TC/jdk"; export PATH="$JAVA_HOME/bin:$PATH"
 BT="$TC/sdk/build-tools/34.0.0"
 ANDROID_JAR="$TC/sdk/platforms/android-34/android.jar"
 KEYSTORE="${KEYSTORE_TETAP:-$HOME/workspace/rieltl/kunci-tanda-tangan/debug.keystore}"
-OUT="${1:-$HOME/workspace/Sendly-1.02.apk}"
+OUT="${1:-$HOME/workspace/Sendly-1.03.apk}"
 rm -rf build && mkdir -p build/gen build/classes build/dex
 sed 's|<manifest |<manifest package="com.riellabs.sendly" |' app/src/main/AndroidManifest.xml > build/AndroidManifest.xml
 "$BT/aapt2" compile --dir app/src/main/res -o build/res.zip
 "$BT/aapt2" link -o build/tanpa-dex.apk -I "$ANDROID_JAR" --manifest build/AndroidManifest.xml \
   --custom-package com.riellabs.sendly --java build/gen \
-  --min-sdk-version 26 --target-sdk-version 34 --version-code 3 --version-name 1.02 build/res.zip
+  --min-sdk-version 26 --target-sdk-version 34 --version-code 4 --version-name 1.03 build/res.zip
 "$JAVA_HOME/bin/javac" -cp "$ANDROID_JAR" -d build/classes $(find build/gen -name '*.java')
 "$TC/kotlinc/bin/kotlinc" -cp "$ANDROID_JAR:build/classes:libs/zxing-core.jar" -d build/classes $(find app/src/main/java -name '*.kt')
 "$BT/d8" --lib "$ANDROID_JAR" --min-api 26 --output build/dex \
