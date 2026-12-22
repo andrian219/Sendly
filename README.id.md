@@ -22,6 +22,8 @@ Sendly adalah aplikasi kirim file seperti SHAREit dan ShareMe, tanpa iklan. Peng
 - Tema gelap, terang, dan ikuti sistem
 - Bahasa Indonesia bawaan, Inggris tersedia
 - Riwayat kiriman, tampilan kecepatan dan sisa waktu
+- Penerima tanpa Sendly bisa mengunduh lewat peramban di grup Wi-Fi Direct yang sama
+- Kiriman yang putus dilanjutkan dari byte terakhir, bukan dari nol
 - Tanpa iklan, tanpa akun, tanpa pelacakan
 
 ## Unduh
