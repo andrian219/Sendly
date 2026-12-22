@@ -41,3 +41,5 @@ GPL-3.0. Lihat [LICENSE](LICENSE).
 ## Dukung
 
 <p align="center"><a href="https://trakteer.id/riel283"><img src="https://trakteer.id/images/mix/navbar-logo.png" width="160" alt="Dukung di Trakteer"></a></p>
+
+Kredit fondasi: sistem sambungan diadaptasi dari [owo-drop](https://github.com/StarScientist7/owo-drop) (GPL-3.0) untuk Android 10+ dan pola hotspot [SHAREthem](https://github.com/Sriharia/SHAREthem) (Apache-2.0) untuk penerima Android 8-9.
