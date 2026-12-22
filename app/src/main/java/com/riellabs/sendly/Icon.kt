@@ -28,6 +28,9 @@ class Icon(c: Context, private val kind: String, private val color: Int, private
             "save" -> { path.addRoundRect(4f, 4f, 20f, 20f, 3f, 3f, Path.Direction.CW); path.moveTo(12f, 8f); path.lineTo(12f, 15f); path.moveTo(9f, 12f); path.lineTo(12f, 15f); path.lineTo(15f, 12f) }
             "compass" -> { path.addCircle(12f, 12f, 9f, Path.Direction.CW); path.moveTo(15.5f, 8.5f); path.lineTo(13.2f, 13.2f); path.lineTo(8.5f, 15.5f); path.lineTo(10.8f, 10.8f); path.close() }
             "pen" -> { path.moveTo(5f, 19f); path.lineTo(6f, 15f); path.lineTo(15.5f, 5.5f); path.lineTo(18.5f, 8.5f); path.lineTo(9f, 18f); path.close(); path.moveTo(13.5f, 7.5f); path.lineTo(16.5f, 10.5f) }
+            "home" -> { path.moveTo(4f, 11f); path.lineTo(12f, 4f); path.lineTo(20f, 11f); path.moveTo(6f, 9.5f); path.lineTo(6f, 20f); path.lineTo(18f, 20f); path.lineTo(18f, 9.5f); path.moveTo(10f, 20f); path.lineTo(10f, 15f); path.lineTo(14f, 15f); path.lineTo(14f, 20f) }
+            "clock" -> { path.addCircle(12f, 12f, 8.5f, Path.Direction.CW); path.moveTo(12f, 7.5f); path.lineTo(12f, 12f); path.lineTo(15.5f, 14f) }
+            "gear" -> { path.addCircle(12f, 12f, 3.2f, Path.Direction.CW); for (a in 0 until 8) { val r = Math.toRadians(a * 45.0); path.moveTo((12 + 6.2 * Math.cos(r)).toFloat(), (12 + 6.2 * Math.sin(r)).toFloat()); path.lineTo((12 + 8.6 * Math.cos(r)).toFloat(), (12 + 8.6 * Math.sin(r)).toFloat()) } }
             "check" -> { path.moveTo(5f, 12.5f); path.lineTo(10f, 17.5f); path.lineTo(19f, 7f) }
         }
         cv.drawPath(path, p); cv.restore()
