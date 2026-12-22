@@ -126,14 +126,14 @@ class Wordmark(c: Context, private val word: String = "Sendly", private val size
 /** Lingkaran persen pengiriman sesuai desain persetujuan. */
 class PercentRing(c: Context, private val frac: Float, private val label: String) : android.view.View(c) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    override fun onMeasure(w: Int, h: Int) { val s = dpi(190); setMeasuredDimension(s, s) }
+    override fun onMeasure(w: Int, h: Int) { val s = context.dpi(190); setMeasuredDimension(s, s) }
     override fun onDraw(cv: Canvas) {
-        val cx = width / 2f; val cy = height / 2f; val r = minOf(width, height) / 2f - dp(14f)
-        p.style = Paint.Style.STROKE; p.strokeWidth = dp(13f); p.strokeCap = Paint.Cap.ROUND
+        val cx = width / 2f; val cy = height / 2f; val r = minOf(width, height) / 2f - context.dp(14f)
+        p.style = Paint.Style.STROKE; p.strokeWidth = context.dp(13f); p.strokeCap = Paint.Cap.ROUND
         p.color = Pal.track; cv.drawCircle(cx, cy, r, p)
         p.color = Pal.rust; cv.drawArc(cx - r, cy - r, cx + r, cy + r, -90f, 360f * frac.coerceIn(0f, 1f), false, p)
         p.style = Paint.Style.FILL; p.color = Pal.navy; p.typeface = HEAD; p.textAlign = Paint.Align.CENTER
-        p.textSize = dp(40f); cv.drawText(label, cx, cy + dp(8f), p)
-        p.textSize = dp(12f); p.color = Pal.ink2; cv.drawText(Lang.t(context, "Sending files"), cx, cy + dp(30f), p)
+        p.textSize = context.dp(40f); cv.drawText(label, cx, cy + context.dp(8f), p)
+        p.textSize = context.dp(12f); p.color = Pal.ink2; cv.drawText(Lang.t(context, "Sending files"), cx, cy + context.dp(30f), p)
     }
 }
