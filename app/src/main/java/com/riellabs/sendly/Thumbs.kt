@@ -20,7 +20,7 @@ object Thumbs {
     }
     /** Android's own preview first; for plain picture files, shrink the picture itself */
     fun local(c: android.content.Context, u: android.net.Uri, mime: String): Bitmap? {
-        try { return c.contentResolver.loadThumbnail(u, android.util.Size(240, 240), null) } catch (_: Exception) {}
+        if (android.os.Build.VERSION.SDK_INT >= 29) try { return c.contentResolver.loadThumbnail(u, android.util.Size(240, 240), null) } catch (_: Exception) {}
         if (!mime.startsWith("image/")) return null
         return try {
             val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
