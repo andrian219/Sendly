@@ -107,7 +107,9 @@ object Lan {
         thread {
             val items = Server(c, {}, {}).describe(uris)
             val msg = try { Catcher.send(c, null, items, to.name, base = "http://${to.ip}:${to.port}", trustPc = to.id) { false } } catch (_: Exception) { "That didn't go through. Is DROP still open on ${to.name}?" }
-            Stats.moved(c, Hub.xfers.filter { !it.incoming && it.state == "ok" }.sumOf { it.done })
+            val sentBytes = Hub.xfers.filter { !it.incoming && it.state == "ok" }.sumOf { it.done }
+            Stats.moved(c, sentBytes)
+            if (items.isNotEmpty()) Stats.addLanded(c, items[0].name, to.name, sentBytes, 0, "out", Hub.xfers.count { !it.incoming && it.state == "ok" } == items.size)
             Hub.status = "sent:$msg"; Hub.changed()
         }
     }
