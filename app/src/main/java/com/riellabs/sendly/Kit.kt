@@ -79,80 +79,41 @@ object Kit {
     // ---------------------------------------------------------------- About
     fun about(a: Activity, onTour: () -> Unit, onUpdate: () -> Unit, onShare: () -> Unit, onLook: () -> Unit = {}) {
         val (dlg, box) = a.openSheet()
-        head(a, box, "Sendly")
-        box.addView(a.label("Version ${Updater.current(a)}", 13f, Pal.rust, HEAD), lin(WRAP, WRAP).apply { topMargin = a.dpi(2) })
-        body(a, box, "Send photos, videos and whole folders phone to phone, or to any iPhone or laptop with a browser. Its own Wi-Fi network does the flying: no internet, no data, no cloud.", 14.5f, Pal.navy, 12)
-        for ((k, v) in listOf("Part of" to "Riel Labs, gratis tanpa iklan", "Foundation" to "owo-drop (GPL-3.0)", "Source" to "github.com/andrian219/Sendly")) {
-            box.addView(View(a).apply { setBackgroundColor(Pal.track) }, lin(MATCH, a.dpi(1)).apply { topMargin = a.dpi(if (k == "Part of") 16 else 0) })
-            val r = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, a.dpi(11), 0, a.dpi(11)) }
-            r.addView(a.label(k, 13f, Pal.ink2, HEAD), lin(a.dpi(78), WRAP))
-            r.addView(a.label(v, 13.5f, if (k == "Source") Pal.rust else Pal.navy), lin(0, WRAP, 1f))
-            if (k == "Source") r.setOnClickListener { try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/andrian219/Sendly"))) } catch (_: Exception) {} }
-            if (k == "Foundation") r.setOnClickListener { try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/StarScientist7/owo-drop"))) } catch (_: Exception) {} }
-            box.addView(r, lin(MATCH, WRAP))
-        }
-        // the sky: follow the phone, or always day / always night
-        box.addView(View(a).apply { setBackgroundColor(Pal.track) }, lin(MATCH, a.dpi(1)))
-        val skyRow = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, a.dpi(10), 0, a.dpi(4)) }
-        skyRow.addView(a.label("Sky", 13f, Pal.ink2, HEAD), lin(a.dpi(78), WRAP))
-        val seg = LinearLayout(a).apply { background = shape(Pal.paleBlue, a.dp(99f)); setPadding(a.dpi(3), a.dpi(3), a.dpi(3), a.dpi(3)) }
-        for ((k, word) in listOf("auto" to "Phone's", "day" to "Day", "night" to "Night")) {
-            val on = Pal.look(a) == k
-            seg.addView(a.label(word, 13f, if (on) Pal.white else Pal.navy, HEAD).apply {
-                gravity = Gravity.CENTER; setPadding(0, a.dpi(7), 0, a.dpi(7)); isClickable = true
-                contentDescription = when (k) { "auto" -> "Sky follows the phone's theme"; "day" -> "Always day flight"; else -> "Always night flight" } + if (on) ", selected" else ""
-                if (on) background = shape(Pal.navy, a.dp(99f))
-                setOnClickListener { if (!on) { Pal.setLook(a, k); dlg.dismiss(); onLook() } }
-            }, lin(0, WRAP, 1f))
-        }
-        skyRow.addView(seg, lin(0, WRAP, 1f))
-        box.addView(skyRow, lin(MATCH, WRAP))
-        val langRow = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, a.dpi(10), 0, a.dpi(4)) }
-        langRow.addView(a.label("Bahasa", 13f, Pal.ink2, HEAD), lin(a.dpi(78), WRAP))
-        val lseg = LinearLayout(a).apply { background = shape(Pal.paleBlue, a.dp(99f)); setPadding(a.dpi(3), a.dpi(3), a.dpi(3), a.dpi(3)) }
-        for ((k, word) in listOf("id" to "Indonesia", "en" to "English")) {
-            val on = Lang.get(a) == k
-            lseg.addView(a.label(word, 13f, if (on) Pal.white else Pal.navy, HEAD).apply {
-                gravity = Gravity.CENTER; setPadding(0, a.dpi(7), 0, a.dpi(7)); isClickable = true
-                if (on) background = shape(Pal.navy, a.dp(99f))
-                setOnClickListener { if (!on) { Lang.set(a, k); dlg.dismiss(); onLook() } }
-            }, lin(0, WRAP, 1f))
-        }
-        langRow.addView(lseg, lin(0, WRAP, 1f))
-        box.addView(langRow, lin(MATCH, WRAP))
-        // receiving, like LocalSend: where files land, and whether photos/videos go to the gallery
-        val saveRow = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, a.dpi(10), 0, a.dpi(6)); isClickable = true
-            contentDescription = "Save to ${Saver.where(a)}. Tap to pick a folder"
-            setOnClickListener { dlg.dismiss(); try { a.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 40) }
-                catch (_: Exception) { android.widget.Toast.makeText(a, "This phone has no folder picker.", android.widget.Toast.LENGTH_LONG).show() } } }
-        saveRow.addView(a.label("Save to", 13f, Pal.ink2, HEAD), lin(a.dpi(78), WRAP))
-        saveRow.addView(a.label("📁 ${Saver.where(a)}", 13.5f, Pal.navy).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }, lin(0, WRAP, 1f))
-        if (Saver.tree(a) != null) saveRow.addView(a.label("Reset", 13f, Pal.rust, HEAD).apply { setPadding(a.dpi(10), a.dpi(6), 0, a.dpi(6)); isClickable = true
-            contentDescription = "Back to Download, Sendly"
-            setOnClickListener { Saver.setTree(a, null); dlg.dismiss(); about(a, onTour, onUpdate, onShare, onLook) } })
-        else saveRow.addView(a.label("Change ›", 13f, Pal.rust, HEAD), lin(WRAP, WRAP))
-        box.addView(saveRow, lin(MATCH, WRAP))
-        val galRow = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, a.dpi(4), 0, a.dpi(6)) }
-        galRow.addView(a.label("Photos and videos go to the gallery", 13.5f, Pal.navy), lin(0, WRAP, 1f))
-        galRow.addView(android.widget.Switch(a).apply { isChecked = Saver.gallery(a); contentDescription = "Save photos and videos to the gallery"
-            thumbTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.rust, Pal.white))
-            trackTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.rust and 0x66FFFFFF, Pal.track))
-            setOnCheckedChangeListener { _, on -> Saver.setGallery(a, on) } }, lin(WRAP, WRAP))
-        box.addView(galRow, lin(MATCH, WRAP))
-        btn(a, box, "Support & feedback", true, 16) { dlg.dismiss(); support(a) }
-                val tools = LinearLayout(a)
-        fun tile(word: String, icon: String, go: () -> Unit) {
-            val t = LinearLayout(a).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(0, a.dpi(12), 0, a.dpi(10))
-                background = ripple(shape(Pal.paleBlue, a.dp(18f)), a.dp(18f)); isClickable = true; contentDescription = word
-                setOnClickListener { dlg.dismiss(); go() }
+        box.addView(a.label("Settings", 22f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP))
+        fun segRow(title: String, opts: List<Pair<String,String>>, cur: String, go: (String) -> Unit) {
+            val r = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, a.dpi(14), 0, a.dpi(2)) }
+            r.addView(a.label(title, 15f, Pal.navy, HEAD), lin(a.dpi(86), WRAP))
+            val seg = LinearLayout(a).apply { background = shape(Pal.paleBlue, a.dp(99f)); setPadding(a.dpi(3), a.dpi(3), a.dpi(3), a.dpi(3)) }
+            for ((k, word) in opts) {
+                val on = cur == k
+                seg.addView(a.label(word, 13f, if (on) Pal.white else Pal.navy, HEAD).apply {
+                    gravity = Gravity.CENTER; setPadding(0, a.dpi(8), 0, a.dpi(8)); isClickable = true
+                    if (on) background = shape(Pal.navy, a.dp(99f))
+                    setOnClickListener { if (!on) { dlg.dismiss(); go(k) } }
+                }, lin(0, WRAP, 1f))
             }
-            t.addView(Icon(a, icon, Pal.navy, 22))
-            t.addView(a.label(word, 12f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP).apply { topMargin = a.dpi(6) })
-            tools.addView(t, lin(0, WRAP, 1f).apply { if (tools.childCount > 0) leftMargin = a.dpi(8) })
+            r.addView(seg, lin(0, WRAP, 1f)); box.addView(r, lin(MATCH, WRAP))
         }
-        tile("Update", "refresh", onUpdate); tile("Backup", "save", { backup(a) }); tile("Guide", "compass", onTour); tile("Share", "plane", onShare)
-        box.addView(tools, lin(MATCH, WRAP).apply { topMargin = a.dpi(10) })
+        segRow("Theme", listOf("auto" to "System", "day" to "Light", "night" to "Dark"), Pal.look(a)) { Pal.setLook(a, it); onLook() }
+        segRow("Language", listOf("id" to "Indonesia", "en" to "English"), Lang.get(a)) { Lang.set(a, it); onLook() }
+        val saveRow = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, a.dpi(16), 0, a.dpi(6)) }
+        saveRow.addView(a.label("Save to", 15f, Pal.navy, HEAD), lin(a.dpi(86), WRAP))
+        saveRow.addView(a.label(Saver.where(a), 14f, Pal.ink2).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }, lin(0, WRAP, 1f))
+        saveRow.addView(a.label("Change", 14f, Pal.rust, HEAD).apply { setPadding(a.dpi(12), a.dpi(8), 0, a.dpi(8)); isClickable = true
+            setOnClickListener { dlg.dismiss(); try { a.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 40) }
+                catch (_: Exception) { toast(a, Lang.t(a, "This device has no folder picker.")) } } })
+        box.addView(saveRow, lin(MATCH, WRAP))
+        val updRow = LinearLayout(a).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, a.dpi(12), 0, a.dpi(6)) }
+        updRow.addView(a.label("Automatic updates", 15f, Pal.navy, HEAD), lin(0, WRAP, 1f))
+        updRow.addView(Switch(a).apply { isChecked = Updater.auto(a); contentDescription = "Automatic updates"
+            thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.rust, Pal.white))
+            trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.rust and 0x66FFFFFF, Pal.track))
+            setOnCheckedChangeListener { _, on -> Updater.setAuto(a, on) } }, lin(WRAP, WRAP))
+        box.addView(updRow, lin(MATCH, WRAP))
+        box.addView(a.label("Sendly ${Updater.current(a)} · Riel Labs · Foundation: owo-drop (GPL-3.0)", 11.5f, Pal.ink2).apply {
+            gravity = Gravity.CENTER; setPadding(0, a.dpi(20), 0, 0); isClickable = true
+            setOnClickListener { try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/andrian219/Sendly"))) } catch (_: Exception) {} }
+        }, lin(MATCH, WRAP))
         dlg.show()
     }
 
