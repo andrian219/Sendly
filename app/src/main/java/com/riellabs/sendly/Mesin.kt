@@ -5,7 +5,14 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
+import android.net.wifi.WifiConfiguration
+import android.net.wifi.WifiNetworkSpecifier
+import android.os.Build
 import android.net.wifi.WifiManager
 import android.net.wifi.WpsInfo
 import android.net.wifi.p2p.WifiP2pConfig
@@ -40,6 +47,8 @@ class Mesin(private val ctx: Context) {
     private var soketServer: ServerSocket? = null
     private var soketKlien: Socket? = null
     private var serverWeb: ServerWeb? = null
+    private var panggilanJaringan: ConnectivityManager.NetworkCallback? = null
+    private var idJaringanLama = -1
 
     var namaSaya: String = Pref.nama(ctx)
     var saatPeers: ((List<WifiP2pDevice>) -> Unit)? = null
@@ -121,9 +130,20 @@ class Mesin(private val ctx: Context) {
         try {
             man.discoverPeers(kanal, object : WifiP2pManager.ActionListener {
                 override fun onSuccess() {}
-                override fun onFailure(r: Int) { if (!berhenti) galat(Teks["galatWifi"]) }
+                override fun onFailure(r: Int) {
+                    // BUSY (2) = pencarian sebelumnya masih jalan, bukan galat.
+                    if (!berhenti && r != WifiP2pManager.BUSY) galat(Teks["galatCari"] + " ($r)")
+                }
             })
-        } catch (e: Exception) { galat(Teks["galatWifi"]) }
+        } catch (e: Exception) { galat(Teks["galatCari"]) }
+    }
+
+    // Minta daftar peer yang sudah diketahui sekarang juga, jangan menunggu
+    // siaran PEERS_CHANGED yang di sebagian HP tidak pernah datang.
+    @SuppressLint("MissingPermission")
+    fun mintaPeers() {
+        try { man.requestPeers(kanal) { p -> saatPeers?.invoke(p.deviceList.toList()) } }
+        catch (e: Exception) { /* daftar kosong; pencarian berkala menyusul */ }
     }
 
     @SuppressLint("MissingPermission")
@@ -136,7 +156,7 @@ class Mesin(private val ctx: Context) {
         try {
             man.connect(kanal, cfg, object : WifiP2pManager.ActionListener {
                 override fun onSuccess() {}
-                override fun onFailure(r: Int) { if (!berhenti) galat(Teks["galatSambung"]) }
+                override fun onFailure(r: Int) { if (!berhenti) galat(Teks["galatSambung"] + " ($r)") }
             })
         } catch (e: Exception) { galat(Teks["galatSambung"]) }
     }
@@ -151,6 +171,71 @@ class Mesin(private val ctx: Context) {
         } catch (e: Exception) { /* grup belum terbentuk */ }
     }
 
+
+    // Pola owo-drop/SHAREthem: penerima menyambung LANGSUNG ke grup Wi-Fi
+    // Direct pengirim memakai SSID + kata sandi dari QR, tanpa discoverPeers
+    // dan tanpa pencocokan nama peer (yang macet di uji Android 8 Riel).
+    // Android 10+: WifiNetworkSpecifier. Android 8-9: WifiConfiguration.
+    fun sambungWifiGrup(ssid: String, sandi: String, status: (String) -> Unit,
+                        sukses: () -> Unit, galat: (String) -> Unit) {
+        status(Teks["menyambungGrup"].format(ssid))
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                val penentu = WifiNetworkSpecifier.Builder()
+                    .setSsid(ssid).setWpa2Passphrase(sandi).build()
+                val minta = NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .setNetworkSpecifier(penentu).build()
+                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                var selesai = false
+                val cb = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(jaringan: Network) {
+                        if (selesai || berhenti) return
+                        selesai = true
+                        try { cm.bindProcessToNetwork(jaringan) } catch (e: Exception) {}
+                        sukses()
+                    }
+                    override fun onUnavailable() {
+                        if (selesai || berhenti) return
+                        selesai = true
+                        galat(Teks["galatGrup"])
+                    }
+                }
+                panggilanJaringan = cb
+                cm.requestNetwork(minta, cb, 30000)
+            } catch (e: Exception) { galat(Teks["galatGrup"] + " (${e.message})") }
+        } else {
+            thread {
+                try {
+                    @Suppress("DEPRECATION")
+                    val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                    @Suppress("DEPRECATION")
+                    wm.configuredNetworks?.filter { it.SSID == "\"$ssid\"" }
+                        ?.forEach { @Suppress("DEPRECATION") wm.removeNetwork(it.networkId) }
+                    val cfg = WifiConfiguration().apply {
+                        SSID = "\"$ssid\""
+                        preSharedKey = "\"$sandi\""
+                    }
+                    @Suppress("DEPRECATION") val id = wm.addNetwork(cfg)
+                    if (id < 0) { galat(Teks["galatGrup"]); return@thread }
+                    idJaringanLama = id
+                    @Suppress("DEPRECATION") wm.disconnect()
+                    @Suppress("DEPRECATION") wm.enableNetwork(id, true)
+                    @Suppress("DEPRECATION") wm.reconnect()
+                    val batas = System.currentTimeMillis() + 30000
+                    while (System.currentTimeMillis() < batas && !berhenti) {
+                        @Suppress("DEPRECATION")
+                        val kini = wm.connectionInfo?.ssid?.trim('"')
+                        if (kini == ssid) { sukses(); return@thread }
+                        Thread.sleep(500)
+                    }
+                    if (!berhenti) galat(Teks["tidakDitemukan"])
+                } catch (e: Exception) { if (!berhenti) galat(Teks["galatGrup"] + " (${e.message})") }
+            }
+        }
+    }
+
     fun mulaiWeb(berkas: List<BerkasKirim>, token: String) {
         serverWeb?.berhenti()
         serverWeb = ServerWeb(ctx, berkas, token).also { it.mulai() }
@@ -161,6 +246,19 @@ class Mesin(private val ctx: Context) {
         serverWeb?.berhenti(); serverWeb = null
         try { soketServer?.close() } catch (e: Exception) {}
         try { soketKlien?.close() } catch (e: Exception) {}
+        try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            panggilanJaringan?.let { cm.unregisterNetworkCallback(it) }
+            if (Build.VERSION.SDK_INT >= 23) cm.bindProcessToNetwork(null)
+        } catch (e: Exception) {}
+        panggilanJaringan = null
+        if (idJaringanLama >= 0) {
+            try {
+                val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                @Suppress("DEPRECATION") wm.removeNetwork(idJaringanLama)
+            } catch (e: Exception) {}
+            idJaringanLama = -1
+        }
         try { man.removeGroup(kanal, null) } catch (e: Exception) {}
         try { man.cancelConnect(kanal, null) } catch (e: Exception) {}
         berhentiDengar()
