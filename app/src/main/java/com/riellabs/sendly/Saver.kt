@@ -51,6 +51,17 @@ object Saver {
         val mime = mimeOf(name, mime0)
         val toGallery = gallery(c) && (mime.startsWith("image/") || mime.startsWith("video/"))
         if (!toGallery) tree(c)?.let { t -> try { return openInTree(c, t, name, mime, folder) } catch (_: Exception) { } }   // picked folder gone? Download › Sendly
+        if (android.os.Build.VERSION.SDK_INT < 29) {
+            val root = when {
+                toGallery && mime.startsWith("image/") -> Environment.DIRECTORY_PICTURES
+                toGallery -> Environment.DIRECTORY_MOVIES
+                else -> Environment.DIRECTORY_DOWNLOADS
+            }
+            @Suppress("DEPRECATION") val dirF = java.io.File(Environment.getExternalStoragePublicDirectory(root), folder).apply { mkdirs() }
+            var f = java.io.File(dirF, name); var k = 2
+            while (f.exists()) { val dot = name.lastIndexOf('.'); f = java.io.File(dirF, if (dot > 0) name.substring(0, dot) + " ($k)" + name.substring(dot) else "$name ($k)"); k++ }
+            return Triple(Uri.fromFile(f), java.io.FileOutputStream(f), mime)
+        }
         val (coll, dir) = when {
             toGallery && mime.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to Environment.DIRECTORY_PICTURES
             toGallery -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI to Environment.DIRECTORY_MOVIES
@@ -87,6 +98,8 @@ object Saver {
     }
 
     private fun media(u: Uri) = u.authority == MediaStore.AUTHORITY
-    fun finish(c: Context, u: Uri) { if (media(u)) c.contentResolver.update(u, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) }
-    fun drop(c: Context, u: Uri) { try { if (media(u)) c.contentResolver.delete(u, null, null) else DocumentsContract.deleteDocument(c.contentResolver, u) } catch (_: Exception) {} }
+    fun finish(c: Context, u: Uri) {
+        if (u.scheme == "file") { try { android.media.MediaScannerConnection.scanFile(c, arrayOf(u.path), null, null) } catch (_: Exception) {}; return }
+        if (media(u)) c.contentResolver.update(u, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) }
+    fun drop(c: Context, u: Uri) { try { if (u.scheme == "file") u.path?.let { java.io.File(it).delete() } else if (media(u)) c.contentResolver.delete(u, null, null) else DocumentsContract.deleteDocument(c.contentResolver, u) } catch (_: Exception) {} }
 }
