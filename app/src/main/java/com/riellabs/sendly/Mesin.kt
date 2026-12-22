@@ -126,6 +126,55 @@ class Mesin(private val ctx: Context) {
     }
 
     @SuppressLint("MissingPermission")
+    fun buatGrupSendly(siap: (String, String) -> Unit, galat: (String) -> Unit) {
+        if (Build.VERSION.SDK_INT < 29) { buatGrup(galat); return }
+        val ab = "abcdefghjkmnpqrstuvwxyz"
+        val ssid = "DIRECT-" + ab.random() + ab.random() + "-Sendly"
+        val sandi = (1..10).map { "abcdefghjkmnpqrstuvwxyz23456789".random() }.joinToString("")
+        val penangan = android.os.Handler(Looper.getMainLooper())
+        fun periksaInfo(sisa: Int) {
+            if (berhenti) return
+            try {
+                man.requestGroupInfo(kanal) { g ->
+                    val ipP2p = try {
+                        java.net.NetworkInterface.getNetworkInterfaces().toList()
+                            .filter { it.isUp && it.name.startsWith("p2p") }
+                            .flatMap { it.inetAddresses.toList() }
+                            .firstOrNull { it is java.net.Inet4Address }?.hostAddress
+                    } catch (e: Exception) { null }
+                    if (g != null && ipP2p != null) siap(g.networkName ?: ssid, g.passphrase ?: sandi)
+                    else if (sisa > 0) penangan.postDelayed({ periksaInfo(sisa - 1) }, 600)
+                    else galat(Teks["galatWifi"])
+                }
+            } catch (e: Exception) { galat(Teks["galatWifi"]) }
+        }
+        fun buat(band: Int, sisaCoba: Int) {
+            if (berhenti) return
+            try {
+                val cfg = WifiP2pConfig.Builder().setNetworkName(ssid)
+                    .setPassphrase(sandi).setGroupOperatingBand(band).build()
+                man.createGroup(kanal, cfg, object : WifiP2pManager.ActionListener {
+                    override fun onSuccess() { penangan.postDelayed({ periksaInfo(8) }, 700) }
+                    override fun onFailure(r: Int) {
+                        if (berhenti) return
+                        when {
+                            band != WifiP2pConfig.GROUP_OWNER_BAND_AUTO ->
+                                buat(WifiP2pConfig.GROUP_OWNER_BAND_AUTO, 2)
+                            sisaCoba > 0 -> {
+                                try { man.removeGroup(kanal, null) } catch (e: Exception) {}
+                                penangan.postDelayed({ buat(band, sisaCoba - 1) }, 1500)
+                            }
+                            else -> galat(Teks["galatWifi"] + " ($r)")
+                        }
+                    }
+                })
+            } catch (e: Exception) { galat(Teks["galatWifi"]) }
+        }
+        try { man.removeGroup(kanal, null) } catch (e: Exception) {}
+        penangan.postDelayed({ buat(WifiP2pConfig.GROUP_OWNER_BAND_2GHZ, 1) }, 600)
+    }
+
+    @SuppressLint("MissingPermission")
     fun cariPerangkat(galat: (String) -> Unit) {
         try {
             man.discoverPeers(kanal, object : WifiP2pManager.ActionListener {
@@ -176,10 +225,77 @@ class Mesin(private val ctx: Context) {
     // Direct pengirim memakai SSID + kata sandi dari QR, tanpa discoverPeers
     // dan tanpa pencocokan nama peer (yang macet di uji Android 8 Riel).
     // Android 10+: WifiNetworkSpecifier. Android 8-9: WifiConfiguration.
+    // Kandidat alamat pengirim dari gateway jaringan grup yang benar-benar
+    // tersambung (DHCP/rute), bukan asumsi buta 192.168.49.1 saja.
+    private fun intKeIp(v: Int): String =
+        "${v and 0xff}.${(v shr 8) and 0xff}.${(v shr 16) and 0xff}.${(v shr 24) and 0xff}"
+
+    // Android 8-9: wifi grup tanpa internet sering kalah rute dari data
+    // seluler; ikat proses ke jaringan wifi supaya soket tidak nyasar.
+    private fun ikatJaringanWifi(): Boolean {
+        return try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            @Suppress("DEPRECATION")
+            val jaringan = cm.allNetworks.firstOrNull { n ->
+                @Suppress("DEPRECATION") val info = cm.getNetworkInfo(n)
+                info != null && info.type == ConnectivityManager.TYPE_WIFI && info.isConnected
+            }
+            if (jaringan != null && Build.VERSION.SDK_INT >= 23) cm.bindProcessToNetwork(jaringan) else false
+        } catch (e: Exception) { false }
+    }
+
     fun sambungWifiGrup(ssid: String, sandi: String, status: (String) -> Unit,
-                        sukses: () -> Unit, galat: (String) -> Unit) {
+                        sukses: (List<String>) -> Unit, galat: (String) -> Unit) {
         status(Teks["menyambungGrup"].format(ssid))
         if (Build.VERSION.SDK_INT >= 29) {
+            sambungP2pDulu(ssid, sandi, status, sukses, galat)
+        } else {
+            sambungWifiLama(ssid, sandi, status, sukses, galat)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun sambungP2pDulu(ssid: String, sandi: String, status: (String) -> Unit,
+                               sukses: (List<String>) -> Unit, galat: (String) -> Unit) {
+        val penangan = android.os.Handler(Looper.getMainLooper())
+        var selesai = false
+        fun cadangan() {
+            if (selesai || berhenti) return
+            try { man.cancelConnect(kanal, null); man.removeGroup(kanal, null) } catch (e: Exception) {}
+            penangan.postDelayed({ if (!selesai && !berhenti) sambungWifiBiasa(ssid, sandi, status, sukses, galat) }, 1500)
+        }
+        try {
+            val cfg = WifiP2pConfig.Builder().setNetworkName(ssid).setPassphrase(sandi).build()
+            try { man.cancelConnect(kanal, null); man.removeGroup(kanal, null) } catch (e: Exception) {}
+            penangan.postDelayed({
+                if (berhenti) return@postDelayed
+                man.connect(kanal, cfg, object : WifiP2pManager.ActionListener {
+                    override fun onSuccess() {}
+                    override fun onFailure(r: Int) { cadangan() }
+                })
+                val mulai = System.currentTimeMillis()
+                fun uji() {
+                    if (selesai || berhenti) return
+                    thread {
+                        val sampai = try {
+                            Socket().use { it.connect(InetSocketAddress("192.168.49.1", 8988), 1500); true }
+                        } catch (e: Exception) { false }
+                        penangan.post {
+                            when {
+                                sampai && !selesai -> { selesai = true; sukses(listOf("192.168.49.1")) }
+                                System.currentTimeMillis() - mulai > 16000 -> cadangan()
+                                else -> penangan.postDelayed({ uji() }, 900)
+                            }
+                        }
+                    }
+                }
+                penangan.postDelayed({ uji() }, 1500)
+            }, 500)
+        } catch (e: Exception) { cadangan() }
+    }
+
+    private fun sambungWifiBiasa(ssid: String, sandi: String, status: (String) -> Unit,
+                                 sukses: (List<String>) -> Unit, galat: (String) -> Unit) {
             try {
                 val penentu = WifiNetworkSpecifier.Builder()
                     .setSsid(ssid).setWpa2Passphrase(sandi).build()
@@ -194,7 +310,14 @@ class Mesin(private val ctx: Context) {
                         if (selesai || berhenti) return
                         selesai = true
                         try { cm.bindProcessToNetwork(jaringan) } catch (e: Exception) {}
-                        sukses()
+                        val kandidat = mutableListOf<String>()
+                        try {
+                            cm.getLinkProperties(jaringan)?.routes?.forEach { r ->
+                                r.gateway?.hostAddress?.let { if (it != "0.0.0.0") kandidat.add(it) }
+                            }
+                        } catch (e: Exception) {}
+                        kandidat.add("192.168.49.1")
+                        sukses(kandidat.distinct())
                     }
                     override fun onUnavailable() {
                         if (selesai || berhenti) return
@@ -205,7 +328,12 @@ class Mesin(private val ctx: Context) {
                 panggilanJaringan = cb
                 cm.requestNetwork(minta, cb, 30000)
             } catch (e: Exception) { galat(Teks["galatGrup"] + " (${e.message})") }
-        } else {
+    }
+
+    // Penerima Android 8-9: pola SHAREthem (Apache-2.0) — WifiConfiguration,
+    // gateway dari DHCP, ikat proses ke wifi grup.
+    private fun sambungWifiLama(ssid: String, sandi: String, status: (String) -> Unit,
+                                sukses: (List<String>) -> Unit, galat: (String) -> Unit) {
             thread {
                 try {
                     @Suppress("DEPRECATION")
@@ -226,14 +354,28 @@ class Mesin(private val ctx: Context) {
                     val batas = System.currentTimeMillis() + 30000
                     while (System.currentTimeMillis() < batas && !berhenti) {
                         @Suppress("DEPRECATION")
-                        val kini = wm.connectionInfo?.ssid?.trim('"')
-                        if (kini == ssid) { sukses(); return@thread }
+                        val info = wm.connectionInfo
+                        val kini = info?.ssid?.trim('"')
+                        // SSID cocok saja belum cukup: tunggu DHCP memberi IP,
+                        // lalu ikat proses ke wifi grup (bukan data seluler).
+                        if (kini == ssid && info != null && info.ipAddress != 0) {
+                            ikatJaringanWifi()
+                            @Suppress("DEPRECATION") val dhcp = wm.dhcpInfo
+                            val kandidat = mutableListOf<String>()
+                            if (dhcp != null) {
+                                if (dhcp.gateway != 0) kandidat.add(intKeIp(dhcp.gateway))
+                                if (dhcp.serverAddress != 0) kandidat.add(intKeIp(dhcp.serverAddress))
+                            }
+                            kandidat.add("192.168.49.1")
+                            status(Teks["wifiTersambung"].format(intKeIp(info.ipAddress),
+                                kandidat.first()))
+                            sukses(kandidat.distinct()); return@thread
+                        }
                         Thread.sleep(500)
                     }
                     if (!berhenti) galat(Teks["tidakDitemukan"])
                 } catch (e: Exception) { if (!berhenti) galat(Teks["galatGrup"] + " (${e.message})") }
             }
-        }
     }
 
     fun mulaiWeb(berkas: List<BerkasKirim>, token: String) {
@@ -265,22 +407,44 @@ class Mesin(private val ctx: Context) {
     }
 
     // ---- Pengirim: tunggu penerima, periksa kode, kirim berkas ----
-    fun layaniPengiriman(berkas: List<BerkasKirim>, kode: String, kabar: KabarTransfer) {
+    fun layaniPengiriman(berkas: List<BerkasKirim>, kode: String, kabar: KabarTransfer,
+                         kabarAwal: (String) -> Unit = {}) {
         thread {
             try {
                 val server = ServerSocket(8988)
                 soketServer = server
                 server.soTimeout = 180000
-                val soket = server.accept()
-                soketKlien = soket
-                val masuk = BufferedReader(InputStreamReader(soket.getInputStream()))
-                val keluar = BufferedOutputStream(soket.getOutputStream())
-                val salam = masuk.readLine() ?: throw IOException("putus")
-                val bagian = salam.split(" ", limit = 3)
-                if (bagian.size < 2 || (bagian[0] != "SENDLY1" && bagian[0] != "SENDLY2") || bagian[1] != kode) {
-                    keluar.write("SALAH\n".toByteArray()); keluar.flush()
-                    kabar.galat(Teks["galatKode"]); return@thread
+                kabarAwal(Teks["menunggu"])
+                // Terima koneksi berulang: koneksi nyasar/kode salah tidak
+                // mematikan server, penerima yang benar masih bisa masuk.
+                var soket: Socket? = null
+                var bagian: List<String> = emptyList()
+                var keluarAwal: BufferedOutputStream? = null
+                while (soket == null && !berhenti) {
+                    val calon = server.accept()
+                    kabarAwal(Teks["penerimaMenghubungi"].format(
+                        calon.inetAddress?.hostAddress ?: "?"))
+                    try {
+                        calon.soTimeout = 10000
+                        val masukCalon = BufferedReader(InputStreamReader(calon.getInputStream()))
+                        val keluarCalon = BufferedOutputStream(calon.getOutputStream())
+                        val salam = masukCalon.readLine() ?: throw IOException("putus")
+                        val b = salam.split(" ", limit = 3)
+                        if (b.size < 2 || (b[0] != "SENDLY1" && b[0] != "SENDLY2") || b[1] != kode) {
+                            keluarCalon.write("SALAH\n".toByteArray()); keluarCalon.flush()
+                            kabarAwal(Teks["galatKode"] + " " + Teks["menunggu"])
+                            calon.close(); continue
+                        }
+                        soket = calon; bagian = b; keluarAwal = keluarCalon
+                    } catch (e: Exception) {
+                        try { calon.close() } catch (e2: Exception) {}
+                        if (!berhenti) kabarAwal(Teks["menunggu"])
+                    }
                 }
+                val soketAktif = soket ?: return@thread
+                soketAktif.soTimeout = 30000
+                soketKlien = soketAktif
+                val keluar = keluarAwal!!
                 val lawan = if (bagian.size > 2) bagian[2] else "Sendly"
                 keluar.write("OK\n".toByteArray()); keluar.flush()
                 kabar.status(Teks["tersambung"])
@@ -295,7 +459,7 @@ class Mesin(private val ctx: Context) {
                 if (bagian[0] == "SENDLY2") {
                     for (b in berkas) keluar.write("FILE ${b.ukuran} ${b.nama}\n".toByteArray())
                     keluar.flush()
-                    val jawab = bacaBaris(soket.getInputStream()) ?: throw IOException("putus")
+                    val jawab = bacaBaris(soketAktif.getInputStream()) ?: throw IOException("putus")
                     if (jawab.startsWith("LANJUT ")) {
                         val daftar = jawab.removePrefix("LANJUT ").split(",").map { it.toLongOrNull() ?: 0L }
                         offset = berkas.mapIndexed { i, b ->
@@ -339,20 +503,35 @@ class Mesin(private val ctx: Context) {
     // Berkas ditulis ke <nama>.part + <nama>.part.meta (ukuran asli). Bila
     // putus, .part tertinggal; sambung ulang mengirim offset .part sebagai
     // LANJUT dan pengirim melanjutkan dari byte terakhir, bukan dari nol.
-    fun terimaBerkas(ipPemilik: String, kode: String, folder: File, kabar: KabarTransfer) {
+    fun terimaBerkas(ipPemilik: String, kode: String, folder: File, kabar: KabarTransfer) =
+        terimaBerkas(listOf(ipPemilik), kode, folder, kabar)
+
+    fun terimaBerkas(kandidatIp: List<String>, kode: String, folder: File, kabar: KabarTransfer) {
         thread {
+            val kandidat = kandidatIp.distinct().ifEmpty { listOf("192.168.49.1") }
             var percobaan = 0
-            while (percobaan < 20 && !berhenti) {
+            val maksPercobaan = kandidat.size * 3
+            var tahap = "menghubungi pengirim"
+            var galatTerakhir = ""
+            while (percobaan < maksPercobaan && !berhenti) {
+                val ipPemilik = kandidat[percobaan % kandidat.size]
                 try {
+                    tahap = "menghubungi pengirim"
+                    kabar.status(Teks["menghubungiPengirim"].format(ipPemilik, percobaan + 1, maksPercobaan))
                     val soket = Socket()
-                    soket.connect(InetSocketAddress(ipPemilik, 8988), 3000)
+                    soket.connect(InetSocketAddress(ipPemilik, 8988), 10000)
+                    soket.soTimeout = 10000
                     soketKlien = soket
+                    tahap = "jabat tangan"
+                    kabar.status(Teks["jabatTangan"].format(ipPemilik))
                     val keluar = BufferedWriter(OutputStreamWriter(soket.getOutputStream()))
                     val masukMentah = BufferedInputStream(soket.getInputStream())
                     keluar.write("SENDLY2 $kode $namaSaya\n"); keluar.flush()
                     val jawab = bacaBaris(masukMentah) ?: throw IOException("putus")
                     if (jawab == "SALAH") { kabar.galat(Teks["galatKode"]); return@thread }
                     if (jawab != "OK") throw IOException(jawab)
+                    soket.soTimeout = 30000
+                    tahap = "menerima data"
                     kabar.status(Teks["tersambung"])
                     val barisJumlah = bacaBaris(masukMentah) ?: throw IOException("putus")
                     val jumlah = barisJumlah.removePrefix("JUMLAH ").trim().toInt()
@@ -410,9 +589,11 @@ class Mesin(private val ctx: Context) {
                     kabar.selesaiSemua(jumlah)
                     return@thread
                 } catch (e: Exception) {
+                    galatTerakhir = "$ipPemilik: ${e.javaClass.simpleName} ${e.message ?: ""}".trim()
                     percobaan++
-                    if (percobaan >= 20 || berhenti) {
-                        if (!berhenti) kabar.galat(Teks["galatSambung"] + " (${e.message})")
+                    if (percobaan >= maksPercobaan || berhenti) {
+                        if (!berhenti) kabar.galat(Teks["galatSambung"] + "\n" +
+                            Teks["diagnostik"].format(tahap, kandidat.joinToString(", "), galatTerakhir))
                         return@thread
                     }
                     Thread.sleep(1000)
