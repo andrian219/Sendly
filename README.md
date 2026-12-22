@@ -22,6 +22,8 @@ Sendly is a file-sharing app in the spirit of SHAREit and ShareMe, without the a
 - Dark, light, and follow-system themes
 - Indonesian by default, English available
 - Transfer history, speed and time-left display
+- Receivers without Sendly can download in a browser over the same Wi-Fi Direct group
+- Interrupted transfers resume from the last byte, not from zero
 - No ads, no account, no tracking
 
 ## Download
