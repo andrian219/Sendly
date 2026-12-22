@@ -352,14 +352,19 @@ class MainActivity : Activity() {
     }
 
     private fun bottomNav(active: String): View {
-        val nav = row().apply { background = round(Pal.white, 22f, Pal.edge, 1f); setPadding(dpi(6), dpi(8), dpi(6), dpi(8)) }
+        val nav = row().apply { background = round(Pal.white, 22f, Pal.edge, 1f); setPadding(dpi(6), dpi(8), dpi(6), dpi(8)); weightSum = 5f }
         fun item(key: String, title: String, icon: String, go: () -> Unit) {
             val on = key == active
             nav.addView(col(0, 6, 0, 6).apply {
-                gravity = Gravity.CENTER_HORIZONTAL; isClickable = true; contentDescription = title
+                gravity = Gravity.CENTER; isClickable = true; contentDescription = title; minimumWidth = 0
                 if (on) background = round(Pal.paleBlue, 16f)
-                addView(Icon(context, icon, if (on) Pal.rust else Pal.ink2, 21), lp(dpi(25), dpi(25)))
-                addView(text(title, 11f, if (on) Pal.rust else Pal.ink2, MED).apply { setPadding(0, dpi(3), 0, 0) })
+                addView(Icon(context, icon, if (on) Pal.rust else Pal.ink2, 21),
+                    lp(dpi(25), dpi(25)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+                addView(text(title, 11f, if (on) Pal.rust else Pal.ink2, MED).apply {
+                    gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER
+                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(0, dpi(3), 0, 0)
+                }, lp(-1, -2))
                 setOnClickListener { go() }
             }, LinearLayout.LayoutParams(0, -2, 1f))
         }
