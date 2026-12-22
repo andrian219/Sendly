@@ -197,6 +197,7 @@ object Lang {
         "Good morning" to "Selamat pagi", "Good afternoon" to "Selamat siang",
         "Good evening" to "Selamat sore", "Good night" to "Selamat malam",
         "Send files quickly." to "Kirim file dengan cepat.",
+        "Send files quickly" to "Kirim file dengan cepat",
         "No limits, no hassle." to "Tanpa batas, tanpa kerumitan.",
         "Send files to another device" to "Kirim file ke perangkat lain",
         "Receive files from another device" to "Terima file dari perangkat lain",
@@ -218,5 +219,13 @@ object Lang {
         "This device has no folder picker." to "Perangkat ini tidak memiliki pemilih folder.",
         "No history yet." to "Belum ada riwayat.",
         "\u2713 Sent" to "\u2713 Terkirim", "\u2715 Failed" to "\u2715 Gagal",
+        "\u2713 Received" to "\u2713 Diterima",
+        "Nothing is received without your approval." to "Tidak ada file yang diterima tanpa persetujuan Anda.",
+        "Scan to receive" to "Pindai untuk menerima", "Decline" to "Tolak",
+        "With Sendly" to "Dengan Sendly", "Tap Receive, then scan the code." to "Ketuk Terima, lalu pindai kodenya.",
+        "Waiting for the first recipient" to "Menunggu penerima pertama",
+        "Start sending" to "Mulai Kirim", "Start receiving" to "Mulai Terima",
+        "No files yet" to "Belum ada file",
+        "Files you send will appear here." to "File yang Anda kirim akan muncul di sini.",
     )
 }
