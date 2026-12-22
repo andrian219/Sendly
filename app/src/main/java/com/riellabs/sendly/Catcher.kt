@@ -146,7 +146,7 @@ object Catcher {
             if (s == "no") return "$to said no thanks."
             if (s != "wait" || System.currentTimeMillis() - t0 > 180_000) return "$to didn't answer."
         }
-        Hub.status = "Dropping to $to"; Hub.changed()
+        Hub.status = "Sending to $to"; Hub.changed()
         val xs = items.map { Hub.Xfer(it.name, it.size, to, false) }; Hub.xfers.addAll(xs); Hub.changed()
         var ok = 0
         items.forEachIndexed { i, it ->

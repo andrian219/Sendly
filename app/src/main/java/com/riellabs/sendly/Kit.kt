@@ -1,8 +1,6 @@
 package com.riellabs.sendly
 
-// The OWO kit, DROP edition: sky-styled sheets for updates, What's new, share, invite, support & feedback,
-// tips, crash notes, STAR's replies, back up & restore, and About. Logic lives in the shared kit files
-// (Updater, Love, Crash, ShareApp, TipJar, Support, WhatsNew, Backup, Tour); this file is only the look.
+// Sendly sheets: About/Settings, share, support, crash note, back up & restore. Own design.
 
 import android.app.Activity
 import android.app.Dialog
@@ -64,41 +62,13 @@ fun Context.sheetBtn(t: String, main: Boolean = false, go: () -> Unit) = label(t
 }
 fun Context.quiet(t: String, go: () -> Unit) = label(t, 15f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, dpi(6)); setOnClickListener { go() } }
 
-/** OWO the pilot's portrait: leather cap, goggles up, O eyes, little w, red scarf. Bobs gently. */
-class OwoFace(c: Context) : View(c) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val t0 = SystemClock.uptimeMillis()
-    override fun onDraw(cv: Canvas) {
-        val s = minOf(width, height) / 100f; val t = (SystemClock.uptimeMillis() - t0) / 1000f
-        cv.save(); cv.translate((width - 100 * s) / 2, (height - 100 * s) / 2 + sin(t * 2.2f) * 2 * s); cv.scale(s, s)
-        p.style = Paint.Style.FILL
-        p.color = Pal.paleBlue; cv.drawCircle(50f, 50f, 48f, p)
-        p.color = Pal.RUST; cv.drawRoundRect(30f, 72f, 70f, 84f, 6f, 6f, p); cv.drawRoundRect(58f, 76f, 74f, 94f, 4f, 4f, p)   // scarf
-        p.color = Pal.WHITE; cv.drawCircle(50f, 52f, 26f, p)                                       // face
-        p.color = 0xFF7A3E12.toInt(); cv.drawArc(23f, 24f, 77f, 78f, 185f, 170f, true, p)                    // cap
-        p.color = Pal.NAVY; p.style = Paint.Style.STROKE; p.strokeWidth = 3f
-        cv.drawLine(26f, 40f, 74f, 40f, p)
-        p.style = Paint.Style.FILL; p.color = 0xD9FFFFFF.toInt()
-        cv.drawCircle(40f, 36f, 7f, p); cv.drawCircle(60f, 36f, 7f, p)                              // goggles up
-        p.style = Paint.Style.STROKE; p.color = Pal.NAVY; p.strokeWidth = 2.6f
-        cv.drawCircle(40f, 36f, 7f, p); cv.drawCircle(60f, 36f, 7f, p)
-        val blink = (t % 4f) > 3.85f
-        if (blink) { cv.drawLine(37f, 55f, 45f, 55f, p); cv.drawLine(55f, 55f, 63f, 55f, p) }
-        else { cv.drawCircle(41f, 55f, 4.2f, p); cv.drawCircle(59f, 55f, 4.2f, p) }                  // O eyes
-        val w = Path().apply { moveTo(43f, 64f); lineTo(46.5f, 68f); lineTo(50f, 64.5f); lineTo(53.5f, 68f); lineTo(57f, 64f) }
-        p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND; cv.drawPath(w, p)            // w
-        cv.restore()
-        postInvalidateOnAnimation()
-    }
-}
-
 object Kit {
-    const val REPO = "owo-drop"
+    const val REPO = "Sendly"
     const val REQ_BACKUP = 4401
     const val REQ_RESTORE = 4402
     private fun toast(a: Activity, t: String) = Toast.makeText(a, t, Toast.LENGTH_LONG).show()
     private fun head(a: Activity, box: LinearLayout, title: String, face: Boolean = true) {
-        if (face) box.addView(OwoFace(a), lin(a.dpi(84), a.dpi(84)).apply { bottomMargin = a.dpi(6) })
+        if (face) box.addView(LogoTile(a), lin(a.dpi(72), a.dpi(72)).apply { bottomMargin = a.dpi(8) })
         box.addView(a.label(title, 21f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP))
     }
     private fun body(a: Activity, box: LinearLayout, t: String, size: Float = 15f, color: Int = Pal.ink2, top: Int = 10) =
@@ -169,9 +139,8 @@ object Kit {
             trackTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Pal.rust and 0x66FFFFFF, Pal.track))
             setOnCheckedChangeListener { _, on -> Saver.setGallery(a, on) } }, lin(WRAP, WRAP))
         box.addView(galRow, lin(MATCH, WRAP))
-        btn(a, box, "Support & feedback ♥", true, 16) { dlg.dismiss(); support(a) }
-        box.addView(Love.shareRow(a, { t, s, c -> a.label(t, s, c) }, Pal.navy, Pal.ink2, Pal.rust, Pal.track, ask = { off -> countsOff(a, off) }))
-        val tools = LinearLayout(a)
+        btn(a, box, "Support & feedback", true, 16) { dlg.dismiss(); support(a) }
+                val tools = LinearLayout(a)
         fun tile(word: String, icon: String, go: () -> Unit) {
             val t = LinearLayout(a).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(0, a.dpi(12), 0, a.dpi(10))
@@ -182,7 +151,7 @@ object Kit {
             t.addView(a.label(word, 12f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP).apply { topMargin = a.dpi(6) })
             tools.addView(t, lin(0, WRAP, 1f).apply { if (tools.childCount > 0) leftMargin = a.dpi(8) })
         }
-        tile("Update", "refresh", onUpdate); tile("Backup", "save", { backup(a) }); tile("Tour", "compass", onTour); tile("Share", "plane", onShare)
+        tile("Update", "refresh", onUpdate); tile("Backup", "save", { backup(a) }); tile("Guide", "compass", onTour); tile("Share", "plane", onShare)
         box.addView(tools, lin(MATCH, WRAP).apply { topMargin = a.dpi(10) })
         dlg.show()
     }
@@ -219,13 +188,9 @@ object Kit {
     // ---------------------------------------------------------------- What's new
     fun whatsNew(a: Activity) {
         val (dlg, box) = a.openSheet()
-        head(a, box, "What's new ✨")
-        body(a, box, "You're on ${Updater.current(a)}. Here's what OWO has been up to:", 13.5f)
-        for ((t, l) in WhatsNew.ITEMS) {
-            box.addView(a.label(t, 16f, Pal.rust, HEAD), lin(MATCH, WRAP).apply { topMargin = a.dpi(14) })
-            box.addView(a.label(l, 14.5f, Pal.navy).apply { setLineSpacing(0f, 1.25f) }, lin(MATCH, WRAP).apply { topMargin = a.dpi(2) })
-        }
-        btn(a, box, "Got it, OWO", true, 22) { dlg.dismiss() }
+        head(a, box, "What's new")
+        body(a, box, "You're on Sendly ${Updater.current(a)}.", 14.5f, Pal.navy)
+        btn(a, box, "Got it", true, 22) { dlg.dismiss() }
         dlg.show()
     }
 
@@ -233,144 +198,32 @@ object Kit {
     fun share(a: Activity) {
         val (dlg, box) = a.openSheet()
         head(a, box, "Share Sendly")
-        Love.myCode(a)?.let { code ->
-            val n = Love.brought(a)
-            body(a, box, if (n > 0) "Your invite code: $code · you've brought $n friend${if (n == 1) "" else "s"} 🏆" else "Your invite code: $code. Friends type it once and you get the credit 🏆", 14f, Pal.navy)
-        }
-        box.addView(LinearLayout(a).apply { gravity = android.view.Gravity.CENTER
-            for ((t, art, need) in listOf(Triple("Silver Pin", R.drawable.keepsake_pin, 5), Triple("Gold Crown", R.drawable.keepsake_crown, 20))) { val got = Love.friends(a) >= need
-                addView(android.widget.ImageView(a).apply { setImageResource(art); alpha = if (got) 1f else 0.35f; if (!got) colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0f) }) }, LinearLayout.LayoutParams(a.dpi(30), a.dpi(30)).apply { marginStart = a.dpi(8) })
-                addView(a.label(t, 14f, Pal.navy).apply { alpha = if (got) 1f else 0.35f; setPadding(a.dpi(6), 0, a.dpi(8), 0) }) }
-        }, lin(MATCH, WRAP).apply { topMargin = a.dpi(12) })
-        box.addView(a.label(Love.ladderLine(a), 13.5f, Pal.rust).apply { gravity = android.view.Gravity.CENTER }, lin(MATCH, WRAP).apply { topMargin = a.dpi(6) })
-        if (Love.canThankFriend(a)) box.addView(a.label("Got a friend's code? Type it here ›", 14.5f, Pal.rust).apply { gravity = android.view.Gravity.CENTER; setPadding(0, a.dpi(12), 0, a.dpi(2)); setOnClickListener { dlg.dismiss(); inviteAsk(a) } }, lin(MATCH, WRAP))
+        body(a, box, "Send the app itself, no internet needed. Or open Send and let your friend tap \"Get app\" on the browser page.", 14.5f, Pal.navy)
         btn(a, box, "Send the app itself", true, 18) { dlg.dismiss(); if (!ShareApp.sendApk(a)) ShareApp.send(a) }
-        body(a, box, "Or the Sendly way: open Drop zone and your friend taps \"Get app for Android\" on the page. No data at all.", 13.5f)
         box.addView(a.quiet("Send a link instead") { dlg.dismiss(); ShareApp.send(a) }, lin(MATCH, WRAP))
         box.addView(a.quiet("Not now") { dlg.dismiss() }, lin(MATCH, WRAP))
         dlg.show()
     }
-    /** the tiny "why" before counts go off, in DROP's own sheet style */
-    fun countsOff(a: Activity, off: () -> Unit) {
-        val (dlg, box) = a.openSheet()
-        head(a, box, "Before you switch off…")
-        body(a, box, Love.WHY, 15f, Pal.navy)
-        btn(a, box, "Keep sharing ♥", true, 18) { dlg.dismiss() }
-        box.addView(a.quiet("Switch off") { dlg.dismiss(); off() }, lin(MATCH, WRAP))
-        dlg.show()
-    }
-    fun inviteAsk(a: Activity) {
-        Love.askedInvite(a)
-        val (dlg, box) = a.openSheet()
-        head(a, box, "Did a friend send you OWO?")
-        body(a, box, "Type their invite code. They get a trophy, you get OWO's eternal gratitude.", 15f, Pal.navy)
-        val code = EditText(a).apply {
-            hint = "Their code, like K7F2X"; setTextColor(Pal.navy); setHintTextColor(Pal.ink2); textSize = 17f; background = shape(Pal.paleBlue, a.dp(16f)); setPadding(a.dpi(16), a.dpi(13), a.dpi(16), a.dpi(13))
-            isSingleLine = true; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            filters = arrayOf(InputFilter.LengthFilter(8), InputFilter.AllCaps()); letterSpacing = 0.12f
-        }
-        box.addView(code, lin(MATCH, WRAP).apply { topMargin = a.dpi(14) })
-        val why = a.label("", 13.5f, Pal.rust).apply { visibility = View.GONE }
-        box.addView(why, lin(MATCH, WRAP).apply { topMargin = a.dpi(8) })
-        var busy = false
-        btn(a, box, "Thank my friend", true, 14) {
-            if (!busy) { busy = true; why.visibility = View.GONE
-                Love.redeem(a, code.text.toString()) { r -> busy = false
-                    if (r == null) { dlg.dismiss(); toast(a, "Done! Your friend just got a trophy 🏆") } else { why.text = r; why.visibility = View.VISIBLE } } }
-        }
-        box.addView(a.quiet("No, I found it myself") { dlg.dismiss() }, lin(MATCH, WRAP))
-        dlg.show()
-    }
-    /** a keepsake reached (5 friends = Silver Pin, 20 = Gold Crown): shown once, a proper moment */
-    fun keepsake(a: Activity, tier: Int) {
-        val (dlg, box) = a.openSheet()
-        if (tier >= 20 && !Perk.on) dlg.setOnDismissListener { if (!a.isFinishing) a.recreate() }   // board in First Class
-        box.addView(android.widget.ImageView(a).apply { setImageResource(if (tier >= 20) R.drawable.keepsake_crown else R.drawable.keepsake_pin); scaleX = .5f; scaleY = .5f; alpha = 0f; animate().scaleX(1f).scaleY(1f).alpha(1f).setStartDelay(150).setDuration(650).setInterpolator(android.view.animation.OvershootInterpolator(2.2f)).start() }, LinearLayout.LayoutParams(a.dpi(150), a.dpi(150)).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL })
-        head(a, box, Love.keepsakeTitle(tier), face = false)
-        body(a, box, Love.keepsakeLine(tier, Love.friends(a)) + (if (tier >= 20) "\n\nUpgraded to First Class: gold wings on OWO's plane and a boarding pass for every drop. Champagne not included." else ""), 16f, Pal.navy)
-        btn(a, box, "Show it off", true, 20) { dlg.dismiss(); if (!Keep.shareKeepsake(a, tier)) share(a) }
-        box.addView(a.quiet("Wear it proudly") { dlg.dismiss() }, lin(MATCH, WRAP))
-        dlg.show()
-    }
-    fun cheer(a: Activity) {
-        val n = Love.brought(a)
-        val (dlg, box) = a.openSheet()
-        head(a, box, "You brought a friend! 🏆")
-        body(a, box, if (n == 1) "Someone joined OWO with your invite code. OWO did a victory loop in your honour." else "$n friends have joined OWO with your code. OWO is running out of victory loops.", 16f, Pal.navy)
-        btn(a, box, "Send it to one more", true, 20) { dlg.dismiss(); share(a) }
-        box.addView(a.quiet("Nice") { dlg.dismiss() }, lin(MATCH, WRAP))
-        dlg.show()
-    }
-
     // ---------------------------------------------------------------- support, feedback, tips
     fun support(a: Activity) {
         val (dlg, box) = a.openSheet()
-        head(a, box, "Tell OWO what you think")
-        fun field(h: String, lines: Int) = EditText(a).apply {
-            hint = h; setTextColor(Pal.navy); setHintTextColor(Pal.ink2); textSize = 15f; background = shape(Pal.paleBlue, a.dp(16f))
-            setPadding(a.dpi(16), a.dpi(13), a.dpi(16), a.dpi(13)); gravity = Gravity.TOP or Gravity.START
-            if (lines == 1) isSingleLine = true else minLines = lines
-            filters = arrayOf(InputFilter.LengthFilter(if (lines == 1) 120 else 1000))
-        }
-        val msg = field("An idea, a bug, a kind word…", 3); val reach = field("How can STAR reach you? (optional)", 1)
-        box.addView(msg, lin(MATCH, WRAP).apply { topMargin = a.dpi(14) })
-        box.addView(reach, lin(MATCH, WRAP).apply { topMargin = a.dpi(8) })
-        val note = a.label("Anonymous, unless you add a way to reach you.", 12.5f, Pal.ink2).apply { gravity = Gravity.CENTER }
-        var busy = false
-        btn(a, box, "Send to OWO", true, 12) {
-            val m = msg.text.toString().trim()
-            if (m.length < 2) { msg.requestFocus(); note.text = "Write a few words first." }
-            else if (!busy) { busy = true; note.text = "Sending…"
-                Love.feedback(a, m, reach.text.toString()) { ok -> busy = false; dlg.dismiss()
-                    toast(a, if (ok) "Thank you! STAR will read this ♥" else "Got it! It's saved and will reach STAR soon ♥") } }
-        }
-        box.addView(note, lin(MATCH, WRAP).apply { topMargin = a.dpi(8) })
-        box.addView(a.label("Prefer email? starscientist.contact@gmail.com", 12.5f, Pal.ink2).apply {
-            gravity = Gravity.CENTER; setPadding(0, a.dpi(6), 0, a.dpi(6)); paintFlags = paintFlags or Paint.UNDERLINE_TEXT_FLAG
-            setOnClickListener {
-                val mail = "starscientist.contact@gmail.com"
-                try { a.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$mail?subject=" + Uri.encode("Sendly feedback")))) }
-                catch (_: Exception) { a.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("email", mail)); note.text = "No email app here, so the address is copied ✓" }
-            }
-        }, lin(MATCH, WRAP))
-        box.addView(View(a).apply { setBackgroundColor(Pal.track) }, lin(MATCH, a.dpi(1)).apply { topMargin = a.dpi(18); bottomMargin = a.dpi(16) })
-        box.addView(a.label("Support OWO", 18f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER }, lin(MATCH, WRAP))
-        body(a, box, Support.NOTE, 14f)
+        head(a, box, "Support & feedback")
+        body(a, box, Support.NOTE, 14.5f, Pal.navy)
         body(a, box, Support.SOON, 14f)
-        btn(a, box, "Tell a friend", true, 14) { dlg.dismiss(); share(a) }
+        btn(a, box, "Open GitHub", true, 18) { try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/andrian219/Sendly"))) } catch (_: Exception) {} }
+        btn(a, box, "Support on Trakteer", false, 10) { try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://trakteer.id/riel283"))) } catch (_: Exception) {} }
+        box.addView(a.quiet("Tell a friend") { dlg.dismiss(); share(a) }, lin(MATCH, WRAP))
         dlg.show()
     }
-    fun tip(a: Activity) {
-        val (dlg, box) = a.openSheet()
-        val can = TipJar.canTip(a)
-        head(a, box, "OWO did good today? ✈")
-        body(a, box, TipJar.line(a), 14.5f)
-        btn(a, box, if (can) "Tip STAR ☕" else "Tell a friend", true, 18) { TipJar.answered(a, true); dlg.dismiss(); if (can) support(a) else share(a) }
-        box.addView(a.quiet("Maybe later") { TipJar.answered(a, false); dlg.dismiss() }, lin(MATCH, WRAP))
-        dlg.setOnCancelListener { TipJar.answered(a, false) }
-        dlg.show()
-    }
-
     // ---------------------------------------------------------------- crash + replies
     fun crash(a: Activity) {
         val (dlg, box) = a.openSheet()
-        head(a, box, "Oops, OWO hit some turbulence 🙈")
-        body(a, box, "The app closed on you last time. Sorry! A short note about what broke (nothing personal) is on its way to STAR, so the fix comes in the next update.", 15.5f, Pal.navy)
-        body(a, box, "Remember what you tapped just before? Telling STAR gets it fixed twice as fast. (Speed not scientifically measured.)", 13.5f)
-        btn(a, box, "Tell STAR what happened", true, 20) { dlg.dismiss(); support(a) }
+        head(a, box, "Sendly closed last time")
+        body(a, box, "Sorry about that. If it keeps happening, tell us what you tapped just before, on GitHub.", 15f, Pal.navy)
+        btn(a, box, "Open GitHub", true, 20) { dlg.dismiss(); support(a) }
         box.addView(a.quiet("Not now") { dlg.dismiss() }, lin(MATCH, WRAP))
         dlg.show()
     }
-    fun reply(a: Activity, r: Love.Reply) {
-        val (dlg, box) = a.openSheet()
-        dlg.setOnDismissListener { Love.replyRead(a, r.id) }      // counted as read only once it was on screen
-        head(a, box, "STAR replied ♥")
-        if (r.quote.isNotBlank()) body(a, box, "You wrote: “${r.quote}”", 13.5f, Pal.ink2, 12)
-        box.addView(a.label(r.message, 16.5f, Pal.navy).apply { setLineSpacing(0f, 1.3f); setTextIsSelectable(true) }, lin(MATCH, WRAP).apply { topMargin = a.dpi(14) })
-        btn(a, box, "Thanks, OWO", true, 20) { dlg.dismiss() }
-        dlg.show()
-    }
-
     // ---------------------------------------------------------------- back up & restore
     fun backup(a: Activity) {
         val (dlg, box) = a.openSheet()

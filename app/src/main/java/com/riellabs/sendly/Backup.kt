@@ -10,18 +10,18 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Back up & restore: one small JSON file (.owo) the user saves wherever they like (Downloads, Drive...).
- * Holds your alert levels, voice choice and power-cut history. No accounts, no OWO servers; PINs, keys, pairings and per-install state are never included.
+ * Back up & restore: one small JSON file the user saves wherever they like (Downloads, Drive...).
+ * Holds your alert levels, voice choice and power-cut history. No accounts, no servers; PINs, keys, pairings and per-install state are never included.
  */
 object Backup {
-    const val APP = "owo-drop"
+    const val APP = "sendly"
     const val WHAT = "your drop history (how much you've moved and what landed recently)"
     /** prefs file -> the keys that travel (null = all of them) */
     private val PREFS: Map<String, Set<String>?> = mapOf("stats" to null)
     private val FILES: List<String> = emptyList()
     private fun sp(c: Context, name: String): SharedPreferences = c.getSharedPreferences(name, Context.MODE_PRIVATE)
 
-    fun fileName() = "$APP-backup-${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())}.owo"
+    fun fileName() = "$APP-backup-${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())}.sendly"
 
     fun export(c: Context): String {
         val prefs = JSONObject()
@@ -42,15 +42,15 @@ object Backup {
         }
         val files = JSONObject()
         for (f in FILES) File(c.filesDir, f).takeIf { it.exists() }?.let { files.put(f, it.readText()) }
-        return JSONObject().put("owo", "backup").put("app", APP).put("v", Updater.current(c))
+        return JSONObject().put("sendly", "backup").put("app", APP).put("v", Updater.current(c))
             .put("t", System.currentTimeMillis()).put("prefs", prefs).put("files", files).toString(1)
     }
 
     /** null when it worked, else what went wrong in plain words; nothing changes unless the file is right */
     fun restore(c: Context, text: String): String? {
-        val j = try { JSONObject(text) } catch (_: Exception) { return "That file isn't an OWO backup." }
-        if (j.optString("owo") != "backup") return "That file isn't an OWO backup."
-        if (j.optString("app") != APP) return "That's a backup from ${j.optString("app").replace("owo-", "OWO ")}, not this app."
+        val j = try { JSONObject(text) } catch (_: Exception) { return "That file isn't a Sendly backup." }
+        if (j.optString("sendly") != "backup" && j.optString("owo") != "backup") return "That file isn't a Sendly backup."
+        if (j.optString("app") != APP) return "That's a backup from another app, not Sendly."
         val prefs = j.optJSONObject("prefs") ?: JSONObject(); val files = j.optJSONObject("files") ?: JSONObject()
         
         for ((name, keep) in PREFS) {

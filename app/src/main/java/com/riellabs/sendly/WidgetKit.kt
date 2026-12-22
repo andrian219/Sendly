@@ -18,9 +18,9 @@ import kotlin.concurrent.thread
 
 /**
  * Home-screen widgets, drawn by hand onto a picture so they look like the app (not stock Android).
- * Each widget paints in dp units on a canvas the size of its cell; tapping it runs [OwoWidget.tap].
+ * Each widget paints in dp units on a canvas the size of its cell; tapping it runs [SendlyWidget.tap].
  */
-abstract class OwoWidget : AppWidgetProvider() {
+abstract class SendlyWidget : AppWidgetProvider() {
     /** draw the widget; [w] × [h] are in dp */
     abstract fun paint(c: Context, cv: Canvas, w: Float, h: Float)
     open fun tap(c: Context): PendingIntent = Widgets.open(c)
@@ -45,16 +45,16 @@ abstract class OwoWidget : AppWidgetProvider() {
             var hd = o.getInt(if (port) AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
             if (wd <= 0) wd = 160; if (hd <= 0) hd = 110
             val bmp = picture(c, wd, hd)
-            val rv = RemoteViews(c.packageName, R.layout.owo_widget)
-            rv.setImageViewBitmap(R.id.owo_widget_img, bmp)
-            rv.setOnClickPendingIntent(R.id.owo_widget_img, tap(c))
+            val rv = RemoteViews(c.packageName, R.layout.sendly_widget)
+            rv.setImageViewBitmap(R.id.sendly_widget_img, bmp)
+            rv.setOnClickPendingIntent(R.id.sendly_widget_img, tap(c))
             m.updateAppWidget(id, rv)
-        } catch (e: Exception) { android.util.Log.w("OwoWidget", "draw failed: $e") }
+        } catch (e: Exception) { android.util.Log.w("SendlyWidget", "draw failed: $e") }
     }
 }
 
 object Widgets {
-    val ALL: List<Class<out OwoWidget>> = listOf(CatchWidget::class.java, SavedWidget::class.java)
+    val ALL: List<Class<out SendlyWidget>> = listOf(CatchWidget::class.java, SavedWidget::class.java)
     /** redraw every placed widget (off the main thread); call whenever the app's data changes */
     fun refresh(c: Context) {
         val app = c.applicationContext
@@ -70,7 +70,7 @@ object Widgets {
     }
     fun open(c: Context, extra: String? = null): PendingIntent {
         val i = Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        if (extra != null) i.putExtra("owo_widget", extra)
+        if (extra != null) i.putExtra("sendly_widget", extra)
         return PendingIntent.getActivity(c, (extra ?: "open").hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
     fun broadcast(c: Context, k: Class<*>, action: String): PendingIntent =

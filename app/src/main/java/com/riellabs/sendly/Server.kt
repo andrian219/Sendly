@@ -79,15 +79,15 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
         var cookie = ""
         if (key != null) {
             val qk = parts.getOrElse(1) { "" }.substringAfter('?', "").split('&').firstOrNull { it.startsWith("k=") }?.removePrefix("k=")
-            val ck = (hdr["cookie"] ?: "").split(';').map { it.trim() }.firstOrNull { it.startsWith("owo=") }?.removePrefix("owo=")
+            val ck = (hdr["cookie"] ?: "").split(';').map { it.trim() }.firstOrNull { it.startsWith("sendly=") }?.removePrefix("sendly=")
             if (qk != key && ck != key) return text(out, 403, "text/html; charset=utf-8", "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><body style='font:18px sans-serif;padding:24px;color:#1d2b53'>Almost! Type the <b>whole</b> link shown on the phone, including the part after the <b>?</b>")
-            if (qk == key) cookie = "Set-Cookie: owo=$key; Path=/; SameSite=Strict\r\n"
+            if (qk == key) cookie = "Set-Cookie: sendly=$key; Path=/; SameSite=Strict\r\n"
         }
         val who = whoIs(hdr["user-agent"] ?: "", k.inetAddress.hostAddress ?: "")
         if (inbox) {   // DROP for PC: computers may only ask to send (the person still says yes); nothing here can be read
             val from = Lan.pcs[k.inetAddress.hostAddress ?: ""]?.name ?: who
             return when {
-                method == "GET" && path == "/api/info" -> text(out, 200, "application/json", JSONObject().put("app", "owo-drop").put("v", 1).put("kind", "phone").put("name", NetUtil.deviceName(c)).put("mode", "inbox").toString())
+                method == "GET" && path == "/api/info" -> text(out, 200, "application/json", JSONObject().put("app", "sendly").put("v", 1).put("kind", "phone").put("name", NetUtil.deviceName(c)).put("mode", "inbox").toString())
                 method == "POST" && path == "/api/offer" -> offer(out, inp, hdr, from)
                 method == "GET" && path.startsWith("/api/offer/") -> { val o = Hub.offers[path.removePrefix("/api/offer/")]; o?.seen = System.currentTimeMillis(); text(out, if (o == null) 404 else 200, "application/json", JSONObject().put("state", o?.state ?: "gone").toString()) }
                 method == "PUT" && path.startsWith("/up/") -> upload(out, inp, path.removePrefix("/up/"), hdr)
@@ -102,7 +102,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
             method == "GET" && path.startsWith("/t/") -> thumb(out, Hub.items.getOrNull(path.removePrefix("/t/").toIntOrNull() ?: -1))
             method == "GET" && path.startsWith("/a/") -> file(out, pic(path.removePrefix("/a/")), hdr["range"], who)
             method == "GET" && path.startsWith("/at/") -> thumb(out, pic(path.removePrefix("/at/")))
-            method == "GET" && path == "/album.zip" -> zip(out, who, Hub.album.mapNotNull { p -> p.uri?.let { Hub.Item(it, p.name, p.size, p.mime) } }, "${Hub.partyName.ifBlank { "Party" }}.zip")
+            method == "GET" && path == "/album.zip" -> zip(out, who, Hub.album.mapNotNull { p -> p.uri?.let { Hub.Item(it, p.name, p.size, p.mime) } }, "${Hub.partyName.ifBlank { "Group" }}.zip")
             method == "GET" && path == "/all.zip" -> zip(out, who, Hub.items, "Sendly.zip")
             method == "GET" && path == "/sendly.apk" -> apk(out)
             method == "POST" && path == "/api/offer" -> offer(out, inp, hdr, who)
@@ -128,7 +128,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
     private fun pic(id: String): Hub.Item? = Hub.album.firstOrNull { it.id.toString() == id }?.let { p -> p.uri?.let { Hub.Item(it, p.name, p.size, p.mime) } }
 
     private fun info() = JSONObject()
-        .put("app", "owo-drop").put("v", 1)
+        .put("app", "sendly").put("v", 1)
         .put("name", NetUtil.deviceName(c))
         .put("mode", Hub.mode)
         .put("files", JSONArray().apply { Hub.items.forEach { put(JSONObject().put("name", it.name).put("size", it.size).put("mime", it.mime)) } })
@@ -226,7 +226,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
         if (hdr["expect"]?.equals("100-continue", true) == true) { out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray()); out.flush() }
         val x = Hub.Xfer(name, if (size >= 0) size else len, o.from, true).also { Hub.xfers += it; Hub.changed() }
         val party = Hub.mode == "party" && !inbox
-        val (u, os, mime) = try { Saver.open(c, name, null, if (party) "Sendly/" + Saver.clean(Hub.partyName.ifBlank { "Party" }) else "Sendly") } catch (e: Exception) { x.state = "fail"; Hub.changed(); return text(out, 507, "text/plain", "storage said no") }
+        val (u, os, mime) = try { Saver.open(c, name, null, if (party) "Sendly/" + Saver.clean(Hub.partyName.ifBlank { "Group" }) else "Sendly") } catch (e: Exception) { x.state = "fail"; Hub.changed(); return text(out, 507, "text/plain", "storage said no") }
         x.mime = mime
         val n = try { os.use { pump(inp, it, x, len) } } catch (_: Exception) { -1L }
         if (n == len) { Saver.finish(c, u); x.uri = u; x.state = "ok"; if (party) Hub.addPic(name, n, mime, o.from, u) else onLanded(x); text(out, 200, "text/plain", "ok") }

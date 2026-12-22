@@ -68,7 +68,7 @@ class Host(private val c: Context) {
                         band != WifiP2pConfig.GROUP_OWNER_BAND_AUTO -> create(WifiP2pConfig.GROUP_OWNER_BAND_AUTO, 2)
                         triesLeft > 0 -> { m.removeGroup(ch, null); h.postDelayed({ create(band, triesLeft - 1) }, 1500) }
                         else -> done(null, if (reason == WifiP2pManager.BUSY) "Wi-Fi is busy. Is the phone's hotspot on? Turn it off and try again."
-                            else "Couldn't open the drop network (code $reason). Is Wi-Fi switched on?")
+                            else "Couldn't open the Sendly network (code $reason). Is Wi-Fi switched on?")
                     }
                 }
             })
@@ -90,7 +90,7 @@ class Host(private val c: Context) {
             val ip = NetUtil.ipv4().firstOrNull { it.second.startsWith("p2p") }?.first
             if (g != null && ip != null) done(Hub.Net(g.networkName ?: ssid, g.passphrase ?: pass, if (Build.VERSION.SDK_INT >= 29) g.frequency else 0, ip, NetUtil.PORT), null)
             else if (tries > 0) h.postDelayed({ info(ssid, pass, tries - 1, done) }, 600)
-            else done(null, "The drop network didn't come up. Try again.")
+            else done(null, "The Sendly network didn't come up. Try again.")
         }
     }
 
@@ -159,7 +159,7 @@ class Join(private val c: Context) {
             val fresh = res.filter { now - it.timestamp / 1000 < 30000 }   // seen in the last 30 s
             val seen = res.any { it.SSID == ssid || (Build.VERSION.SDK_INT >= 33 && it.wifiSsid?.toString()?.trim('"') == ssid) }
             log("scan ${res.size} results, ${fresh.size} fresh, drop seen $seen (${System.currentTimeMillis() - asked} ms)")
-            if (!seen && fresh.size >= 2) end(false, "Can't find that drop. Is it still open on the other phone? Move closer and scan again.")
+            if (!seen && fresh.size >= 2) end(false, "Can't find the sender. Is Sendly still open on the other phone? Move closer and scan again.")
             else plainJoin(ssid, pass, end)
         }, 4000)
     }
@@ -171,8 +171,8 @@ class Join(private val c: Context) {
         val req = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).setNetworkSpecifier(spec).build()
         val k = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(n: Network) { log("plain available ${cm.getLinkProperties(n)?.linkAddresses}"); Thread { val t0 = System.currentTimeMillis(); var ok = reachable(n); while (!ok && !over && System.currentTimeMillis() - t0 < 15000) { Thread.sleep(1000); ok = reachable(n) }; h.post { if (ok) { network = n; end(true, null) } else end(false, "Joined, but the drop didn't answer.") } }.start() }
-            override fun onUnavailable() { log("plain unavailable"); h.post { end(false, "Couldn't join the drop. Move closer and scan again.") } }
+            override fun onAvailable(n: Network) { log("plain available ${cm.getLinkProperties(n)?.linkAddresses}"); Thread { val t0 = System.currentTimeMillis(); var ok = reachable(n); while (!ok && !over && System.currentTimeMillis() - t0 < 15000) { Thread.sleep(1000); ok = reachable(n) }; h.post { if (ok) { network = n; end(true, null) } else end(false, "Joined, but the sender didn't answer.") } }.start() }
+            override fun onUnavailable() { log("plain unavailable"); h.post { end(false, "Couldn't join the sender. Move closer and scan again.") } }
         }
         cb = k
         cm.requestNetwork(req, k)   // no timeout of ours: cutting Android off makes it show "the application cancelled"

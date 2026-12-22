@@ -38,7 +38,7 @@ object Lan {
         myIp = ip
         val app = c.applicationContext
         try {
-            lock = app.getSystemService(WifiManager::class.java).createMulticastLock("owodrop-lan").apply { setReferenceCounted(false); acquire() }
+            lock = app.getSystemService(WifiManager::class.java).createMulticastLock("sendly-lan").apply { setReferenceCounted(false); acquire() }
             val s = DatagramSocket(null).apply { reuseAddress = true; broadcast = true; bind(InetSocketAddress(UDP)) }
             sock = s
             inbox = Server(app, { Hub.changed() }, { x -> landed(app, x) }, inbox = true).apply { start(ip, PORT) }
@@ -63,7 +63,7 @@ object Lan {
         pcs.clear(); Hub.changed()
     }
 
-    private fun me(c: Context) = JSONObject().put("owo", "drop").put("v", 1).put("kind", "phone").put("id", Trust.myId(c)).put("name", NetUtil.deviceName(c)).put("port", PORT).put("caps", org.json.JSONArray().put("text")).toString().toByteArray()
+    private fun me(c: Context) = JSONObject().put("sendly", "drop").put("v", 1).put("kind", "phone").put("id", Trust.myId(c)).put("name", NetUtil.deviceName(c)).put("port", PORT).put("caps", org.json.JSONArray().put("text")).toString().toByteArray()
 
     private fun hello(c: Context, s: DatagramSocket, to: InetAddress?) {
         val b = me(c)
@@ -76,7 +76,7 @@ object Lan {
         val ip = p.address?.hostAddress ?: return
         if (ip == myIp) return
         val j = try { JSONObject(String(p.data, 0, p.length)) } catch (_: Exception) { return }
-        if (j.optString("owo") != "drop" || j.optString("kind") != "pc") return
+        if (j.optString("sendly") != "drop" && j.optString("owo") != "drop" || j.optString("kind") != "pc") return
         val name = j.optString("name").take(40).ifBlank { "A computer" }
         val id = j.optString("id").take(64)
         val old = pcs[ip]

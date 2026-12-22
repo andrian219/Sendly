@@ -8,7 +8,7 @@ import org.json.JSONObject
 import java.io.File
 
 /** Starts before anything else in the app, so a crash anywhere (screen, alarm, service) is caught. */
-class OwoApp : Application() {
+class SendlyApp : Application() {
     override fun onCreate() {
         super.onCreate(); Crash.install(this)
         Leftover.close(this)   // a drop network the last run left open (app killed) closes now
@@ -20,7 +20,7 @@ class OwoApp : Application() {
 }
 
 /**
- * Crash notes. When the app crashes, a short note (what broke and where in OWO's code) is kept on the phone
+ * Crash notes. When the app crashes, a short note (what broke and where in Sendly's code) is kept on the phone
  * and sent with Love's anonymous channel next time there's internet. Links, numbers and file paths are
  * blanked out first, so nothing personal ever leaves the phone.
  */
@@ -55,7 +55,7 @@ object Crash {
     private fun save(c: Context, t: Thread, e: Throwable) {
         var root = e; while (root.cause != null && root.cause !== root) root = root.cause!!
         val frames = (e.stackTrace.toList() + (if (root !== e) root.stackTrace.toList() else emptyList()))
-        val ours = frames.firstOrNull { it.className.startsWith("com.owo.") }
+        val ours = frames.firstOrNull { it.className.startsWith("com.riellabs.") }
         val stack = buildString {
             append(e.javaClass.name).append(": ").append(scrub(e.message).take(160)).append('\n')
             e.stackTrace.take(14).forEach { append("  at ").append(it.toString()).append('\n') }
@@ -66,7 +66,7 @@ object Crash {
         }.take(3000)
         val note = JSONObject().put("at", System.currentTimeMillis())
             .put("e", (root.javaClass.simpleName + ": " + scrub(root.message)).take(300))
-            .put("w", (ours?.let { "${it.className.removePrefix("com.owo.")}.${it.methodName}:${it.lineNumber}" } ?: t.name).take(200))
+            .put("w", (ours?.let { "${it.className.removePrefix("com.riellabs.sendly.")}.${it.methodName}:${it.lineNumber}" } ?: t.name).take(200))
             .put("s", stack).put("v", Updater.current(c).take(20)).put("seen", false)
         notes(c) { a -> a.put(note); while (a.length() > MAX) a.remove(0) }
     }

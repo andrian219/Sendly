@@ -22,8 +22,8 @@ class DropService : Service() {
         const val HOST = "host"; const val JOIN = "join"; const val STOP = "stop"
         @Volatile var running: DropService? = null
         // the mode is set right away, so the screen never sees "nothing running" before the service starts
-        fun host(c: Context, mode: String) { Hub.mode = mode; if (Hub.net == null) Hub.status = "Opening your drop network…"; c.startForegroundService(Intent(c, DropService::class.java).setAction(HOST).putExtra("mode", mode)) }
-        fun join(c: Context, ssid: String, pass: String) { Hub.mode = "join"; Hub.status = "Joining the drop…"; c.startForegroundService(Intent(c, DropService::class.java).setAction(JOIN).putExtra("ssid", ssid).putExtra("pass", pass)) }
+        fun host(c: Context, mode: String) { Hub.mode = mode; if (Hub.net == null) Hub.status = "Opening your Sendly network…"; c.startForegroundService(Intent(c, DropService::class.java).setAction(HOST).putExtra("mode", mode)) }
+        fun join(c: Context, ssid: String, pass: String) { Hub.mode = "join"; Hub.status = "Joining the sender…"; c.startForegroundService(Intent(c, DropService::class.java).setAction(JOIN).putExtra("ssid", ssid).putExtra("pass", pass)) }
         fun stop(c: Context) { c.startService(Intent(c, DropService::class.java).setAction(STOP)) }
         /** set by the screen: what to do with a joined drop (catch its files, or send ours) */
         @Volatile var joinedInfo: JSONObject? = null
@@ -42,8 +42,8 @@ class DropService : Service() {
     override fun onCreate() {
         super.onCreate(); running = this
         getSystemService(NotificationManager::class.java).apply {
-            createNotificationChannel(NotificationChannel("drop", "Drops in progress", NotificationManager.IMPORTANCE_LOW))
-            createNotificationChannel(NotificationChannel("offer", "Someone wants to drop to you", NotificationManager.IMPORTANCE_HIGH))
+            createNotificationChannel(NotificationChannel("drop", Lang.t(this, "Sending in progress"), NotificationManager.IMPORTANCE_LOW))
+            createNotificationChannel(NotificationChannel("offer", Lang.t(this, "Someone wants to send to you"), NotificationManager.IMPORTANCE_HIGH))
         }
     }
 
@@ -54,7 +54,7 @@ class DropService : Service() {
             JOIN -> startJoin(i.getStringExtra("ssid") ?: "", i.getStringExtra("pass") ?: "")
             STOP -> { end(); return START_NOT_STICKY }
         }
-        if (wake == null) wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "owodrop:xfer").apply { acquire(3 * 60 * 60 * 1000L) }
+        if (wake == null) wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sendly:xfer").apply { acquire(3 * 60 * 60 * 1000L) }
         main.removeCallbacks(tick); main.post(tick)
         return START_NOT_STICKY
     }
@@ -62,15 +62,15 @@ class DropService : Service() {
     private fun startHost(mode: String) {
         Hub.mode = mode
         if (host != null) { Hub.changed(); return }    // already open, or still opening: just switch mode (more files added, a quick second share, a double tap)
-        Hub.error = ""; Hub.status = "Opening your drop network…"; Hub.changed()
+        Hub.error = ""; Hub.status = "Opening your Sendly network…"; Hub.changed()
         val h = Host(this); host = h
         h.start { net, err ->
-            if (net == null) { Hub.error = err ?: "Couldn't open the drop network."; Hub.status = ""; Hub.changed(); end(keepError = true); return@start }
+            if (net == null) { Hub.error = err ?: "Couldn't open the Sendly network."; Hub.status = ""; Hub.changed(); end(keepError = true); return@start }
             try {
                 server = Server(this, ::offered, ::landed).apply { start(net.ip) }
                 Hub.net = net
-                if (BuildConfig.DEBUG) android.util.Log.i("OwoDrop", "net ${net.ssid} | ${net.pass} | ${net.freq} | ${net.url}")
-                Hub.status = when (mode) { "catch" -> "Ready. Waiting for someone to send."; "party" -> "Party's on!"; else -> "Ready to drop." }
+                if (BuildConfig.DEBUG) android.util.Log.i("Sendly", "net ${net.ssid} | ${net.pass} | ${net.freq} | ${net.url}")
+                Hub.status = when (mode) { "catch" -> "Ready. Waiting for someone to send."; "party" -> "Group send is on!"; else -> "Ready to send." }
             } catch (e: Exception) { Hub.error = "Couldn't start sharing: ${e.message}"; end(keepError = true) }
             Hub.changed()
         }
@@ -93,17 +93,17 @@ class DropService : Service() {
     }
 
     private fun startJoin(ssid: String, pass: String) {
-        Hub.mode = "join"; Hub.error = ""; Hub.status = "Joining the drop…"; Hub.xfers.clear(); Hub.changed()
+        Hub.mode = "join"; Hub.error = ""; Hub.status = "Joining the sender…"; Hub.xfers.clear(); Hub.changed()
         val j = Join(this); join = j
         j.go(ssid, pass) { ok, why ->
-            if (!ok) { Hub.error = why ?: "Couldn't join the drop."; Hub.status = ""; Hub.changed(); end(keepError = true); return@go }
+            if (!ok) { Hub.error = why ?: "Couldn't join the sender."; Hub.status = ""; Hub.changed(); end(keepError = true); return@go }
             Thread {
                 try {
                     val info = Catcher.info(this, j.network)
                     joinedInfo = info; Hub.peerName = info.optString("name", "Someone")
                     if (info.optString("mode") == "party") { Hub.partyName = info.optString("party"); partyGot.clear(); startPartyPoll() }
                     Hub.status = "joined"; Hub.changed()            // the screen now shows "Catch them?" or the send picker
-                } catch (e: Exception) { Hub.error = "Joined, but the drop didn't answer. Scan again."; Hub.changed(); main.post { end(keepError = true) } }
+                } catch (e: Exception) { Hub.error = "Joined, but the sender didn't answer. Scan again."; Hub.changed(); main.post { end(keepError = true) } }
             }.start()
         }
     }
@@ -190,8 +190,8 @@ class DropService : Service() {
             Hub.changed()
             val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
             val n = Notification.Builder(this, "offer").setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle(if (o.text.isNotEmpty()) "${o.from.replaceFirstChar { it.uppercase() }} wants to send you a note" else "${o.from.replaceFirstChar { it.uppercase() }} wants to drop ${o.files.size} ${if (o.files.size == 1) "file" else "files"}")
-                .setContentText(if (o.text.isNotEmpty()) "Tap to read it" else "${mb(o.total)} · tap to catch them").setContentIntent(open).setAutoCancel(true).build()
+                .setContentTitle(if (o.text.isNotEmpty()) "${o.from.replaceFirstChar { it.uppercase() }} wants to send you a note" else "${o.from.replaceFirstChar { it.uppercase() }} wants to send ${o.files.size} ${if (o.files.size == 1) "file" else "files"}")
+                .setContentText(if (o.text.isNotEmpty()) "Tap to read it" else "${mb(o.total)} · " + Lang.t(this, "tap to receive")).setContentIntent(open).setAutoCancel(true).build()
             getSystemService(NotificationManager::class.java).notify(3, n)
             main.postDelayed({ if (o.state == "wait") { o.state = "no"; Hub.changed() } }, 120_000)   // unanswered offers expire
         }
@@ -221,7 +221,7 @@ class DropService : Service() {
             active.isNotEmpty() -> "${active.size} moving · ${Meter.rate(Meter.now())}"
             Hub.mode == "drop" -> "Your drop is open: ${Hub.items.size} ${if (Hub.items.size == 1) "file" else "files"}"
             Hub.mode == "catch" -> "Waiting for someone to send"
-            Hub.mode == "party" -> "Party Drop: ${Hub.album.size} pics · ${Hub.friendsIn()} friends in"
+            Hub.mode == "party" -> "Group send: ${Hub.album.size} pics · ${Hub.friendsIn()} friends in"
             else -> Hub.status.ifBlank { "Working…" }
         }
         getSystemService(NotificationManager::class.java).notify(1, build(text))
@@ -232,8 +232,8 @@ class DropService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, DropService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, "drop").setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("Sendly")
-            .setContentText(text).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
-            .addAction(Notification.Action.Builder(null, "Stop", stop).build()).build()
+            .setContentText(Lang.t(this, text)).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+            .addAction(Notification.Action.Builder(null, Lang.t(this, "Stop"), stop).build()).build()
     }
 
     private fun stopSelfSoft() { main.postDelayed({ if (host == null && join == null) end() }, 500) }

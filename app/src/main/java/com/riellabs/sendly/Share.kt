@@ -11,7 +11,7 @@ import android.view.View
 /** "Share with a friend": Android's share sheet with one line and the app's card on the download page */
 object ShareApp {
     const val NAME = "Sendly"
-    private const val LINE = "Sendly sends photos, videos and whole folders phone to phone in seconds, with zero data. Free, no ads:"
+    private const val LINE = "Sendly: kirim file tanpa internet, tanpa iklan:"
     private const val LINK = "https://github.com/andrian219/Sendly"
     fun send(a: Activity) {
         val i = Intent(Intent.ACTION_SEND).setType("text/plain")
@@ -20,7 +20,7 @@ object ShareApp {
     }
 
     /** "my invite code" line for share messages (empty until this phone has claimed one) */
-    private fun codeLine(c: Context) = Love.myCode(c)?.let { "\nMy invite code: $it (type it in OWO, under Share)" } ?: ""
+    private fun codeLine(c: Context) = Love.myCode(c)?.let { "" } ?: ""
 
     /** countries where mobile data is a real cost: the bundle joke only lands there */
     private val COSTLY = setOf("UG","KE","TZ","RW","BI","SS","ET","SO","DJ","ER","SD","CD","CG","CM","CF","TD","GA","GQ","NG","GH","CI","SN","ML","BF","NE",
@@ -32,8 +32,8 @@ object ShareApp {
         cc == null || cc in COSTLY
     } catch (_: Exception) { true }
     /** the line under "Send the app itself", fitted to where the phone is */
-    fun offlineLine(c: Context) = if (dataCostly(c)) "Goes by Bluetooth or WhatsApp, or let them scan your Drop and tap Get app. Your friend's data bundle will thank you."
-        else "Goes by Bluetooth or any chat app, or let them scan your Drop and tap Get app. Works even in a basement with zero bars."
+    fun offlineLine(c: Context) = if (dataCostly(c)) "Lewat Bluetooth atau WhatsApp, atau biarkan mereka memindai kode Kirim dan mengetuk Ambil aplikasi.""
+        else "Lewat Bluetooth atau aplikasi chat apa pun, atau biarkan mereka memindai kode Kirim dan mengetuk Ambil aplikasi."
 
     /** send this installed app's own APK (no download needed on the other side); false if this phone can't */
     fun sendApk(a: Activity): Boolean = try {
