@@ -149,6 +149,7 @@ class MainActivity : Activity() {
         }
         akar.addView(fitur)
         akar.addView(jarak(22))
+        bacaSesiBelum().forEach { akar.addView(barisSesiBelum(it)) }
         akar.addView(label(Teks["terakhir"], 18f, true))
         akar.addView(jarak(8))
         val riwayat = bacaRiwayat().take(4)
@@ -193,10 +194,73 @@ class MainActivity : Activity() {
         baris.addView(tengah)
         return baris
     }
+    // Sesi yang putus di tengah: dicatat saat transfer mulai, dihapus saat
+    // selesai semua. Tombol Lanjutkan membuka ulang sesi yang sama; byte
+    // yang sudah terkirim tidak diulang (offset .part di penerima).
+    data class SesiBelum(val arah: String, val jumlah: Int, val waktu: Long)
+    private fun bacaSesiBelum(): List<SesiBelum> =
+        (Pref.buka(this).getString("sesiBelum", "") ?: "").lines().filter { it.isNotBlank() }.mapNotNull {
+            val q = it.split("\t"); if (q.size < 3) null
+            else SesiBelum(q[0], q[1].toIntOrNull() ?: 0, q[2].toLongOrNull() ?: 0)
+        }.reversed()
+    private fun catatSesiBelum(arah: String, jumlah: Int) {
+        val lama = bacaSesiBelum().reversed()
+        val baru = (lama + SesiBelum(arah, jumlah, System.currentTimeMillis())).takeLast(10)
+        Pref.buka(this).edit().putString("sesiBelum",
+            baru.joinToString("\n") { "${it.arah}\t${it.jumlah}\t${it.waktu}" }).apply()
+        if (arah == "kirim") simpanPilihanKirim()
+    }
+    private fun hapusSesiBelum(arah: String) {
+        val sisa = bacaSesiBelum().reversed().filter { it.arah != arah }
+        Pref.buka(this).edit().putString("sesiBelum",
+            sisa.joinToString("\n") { "${it.arah}\t${it.jumlah}\t${it.waktu}" }).apply()
+    }
+    private fun simpanPilihanKirim() {
+        Pref.buka(this).edit().putString("pilihanKirim", terpilih.joinToString("\n") {
+            "${it.nama}\t${it.ukuran}\t${it.uri?.toString() ?: ""}\t${it.jalur ?: ""}"
+        }).apply()
+    }
+    private fun pulihkanPilihanKirim(): Boolean {
+        val mentah = Pref.buka(this).getString("pilihanKirim", "") ?: ""
+        val daftar = mentah.lines().filter { it.isNotBlank() }.mapNotNull {
+            val q = it.split("\t"); if (q.size < 4) null else BerkasKirim(
+                q[0], q[1].toLongOrNull() ?: 0,
+                uri = q[2].ifBlank { null }?.let { u -> Uri.parse(u) },
+                jalur = q[3].ifBlank { null })
+        }
+        if (daftar.isEmpty()) return false
+        terpilih.clear(); terpilih.addAll(daftar); return true
+    }
+    private fun barisSesiBelum(e: SesiBelum): View {
+        val baris = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val tengah = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        tengah.addView(label("⚠ " + Teks["belumSelesai"], 15f, true, Color.parseColor("#E8A33D")))
+        tengah.addView(label(
+            (if (e.arah == "kirim") Teks["mengirim"] else Teks["menerima"]) + " • " +
+                Teks["nFile"].format(e.jumlah), 12f, false, redup))
+        baris.addView(tengah)
+        baris.addView(tombol(Teks["lanjutkan"], true) {
+            mintaIzin {
+                if (e.arah == "kirim") {
+                    if (pulihkanPilihanKirim()) layarQrKirim()
+                    else Toast.makeText(this, Teks["pilihDulu"], Toast.LENGTH_SHORT).show()
+                } else layarTerima()
+            }
+        }.apply { textSize = 14f; minHeight = dp(46) })
+        return baris
+    }
+
     private fun layarRiwayat() {
         val akar = kolom()
         akar.addView(kepala(Teks["riwayat"]) { layarBeranda() })
         akar.addView(jarak())
+        bacaSesiBelum().forEach { akar.addView(barisSesiBelum(it)) }
         val daftar = bacaRiwayat()
         if (daftar.isEmpty()) akar.addView(label(Teks["belumAda"], 14f, false, redup))
         else daftar.forEach { akar.addView(barisRiwayat(it)) }
@@ -335,22 +399,38 @@ class MainActivity : Activity() {
     }
 
     // ---------- QR kirim ----------
+    private var tabQr = 0
     private fun layarQrKirim() {
         kodeKirim = String.format("%06d", Random.nextInt(1000000))
+        val tokenWeb = (1..16).map { "abcdefghjkmnpqrstuvwxyz23456789".random() }.joinToString("")
         val m = Mesin(this); mesin = m
         val akar = kolom()
         akar.addView(kepala(Teks["qrKirim"]) { m.putuskan(); layarPilihFile() })
         akar.addView(jarak(10))
-        akar.addView(label(Teks["tunjukkan"], 15f, false, redup).apply { gravity = Gravity.CENTER })
-        akar.addView(jarak(14))
+        val tabBaris = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(Teks["tabAplikasiQr"], Teks["tabTanpaAplikasi"]).forEachIndexed { i, nama ->
+            tabBaris.addView(tombol(nama, i == tabQr) { tabQr = i; gambarUlangQr?.invoke() }.apply {
+                textSize = 14f; minHeight = dp(46)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+        }
+        akar.addView(tabBaris)
+        akar.addView(jarak(12))
+        val petunjuk = label("", 15f, false, redup).apply { gravity = Gravity.CENTER }
+        akar.addView(petunjuk)
+        akar.addView(jarak(12))
         val gambarQr = ImageView(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(280), dp(280)).apply { gravity = Gravity.CENTER_HORIZONTAL }
             setBackgroundColor(Color.WHITE); setPadding(dp(12), dp(12), dp(12), dp(12))
         }
         akar.addView(gambarQr)
         akar.addView(jarak(14))
-        akar.addView(label(kodeKirim.chunked(3).joinToString(" "), 34f, true).apply { gravity = Gravity.CENTER })
-        akar.addView(label(Teks["atauKode"], 13f, false, redup).apply { gravity = Gravity.CENTER })
+        val kodeView = label(kodeKirim.chunked(3).joinToString(" "), 34f, true).apply { gravity = Gravity.CENTER }
+        akar.addView(kodeView)
+        val alamatView = label("", 15f, true, hijau).apply { gravity = Gravity.CENTER }
+        akar.addView(alamatView)
+        val atauKode = label(Teks["atauKode"], 13f, false, redup).apply { gravity = Gravity.CENTER }
+        akar.addView(atauKode)
         akar.addView(jarak(14))
         val status = label(Teks["menunggu"], 15f, false, hijau).apply { gravity = Gravity.CENTER }
         akar.addView(status)
@@ -358,17 +438,62 @@ class MainActivity : Activity() {
         akar.addView(tombol(Teks["batalkan"], false) { m.putuskan(); layarBeranda() })
         setContentView(gulir(akar))
 
+        var isiQrAplikasi = ""
+        var isiQrWifi = ""
+        fun gambarUlang() {
+            if (tabQr == 0) {
+                petunjuk.text = Teks["tunjukkan"]
+                kodeView.visibility = View.VISIBLE; atauKode.visibility = View.VISIBLE
+                alamatView.visibility = View.GONE
+                if (isiQrAplikasi.isNotEmpty()) gambarQr.setImageBitmap(Qr.buatBitmap(isiQrAplikasi))
+            } else {
+                petunjuk.text = Teks["tanpaAplikasiPetunjuk"]
+                kodeView.visibility = View.GONE; atauKode.visibility = View.GONE
+                alamatView.visibility = View.VISIBLE
+                alamatView.text = "http://192.168.49.1:8989/s/$tokenWeb/"
+                if (isiQrWifi.isNotEmpty()) gambarQr.setImageBitmap(Qr.buatBitmap(isiQrWifi))
+            }
+            // segarkan warna tab
+            for (i in 0 until tabBaris.childCount) {
+                val b = tabBaris.getChildAt(i) as Button
+                b.setTextColor(if (i == tabQr) Color.WHITE else teksWarna)
+                b.background = GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    if (i == tabQr) setColor(hijau) else { setColor(kartu); setStroke(dp(1), redup) }
+                }
+            }
+        }
+        gambarUlangQr = { gambarUlang() }
+        gambarUlang()
+
         if (!m.wifiMenyala()) { status.text = Teks["wifiMati"]; status.setTextColor(Color.RED); return }
         m.namaPerangkatSaya { nama ->
             namaP2pSaya = nama
-            val isi = "SENDLY1|$nama|$kodeKirim"
-            runOnUiThread { gambarQr.setImageBitmap(Qr.buatBitmap(isi)) }
+            isiQrAplikasi = "SENDLY1|$nama|$kodeKirim"
+            runOnUiThread { gambarUlang() }
         }
         m.dengarkan()
         m.buatGrup { pesan -> runOnUiThread { status.text = pesan; status.setTextColor(Color.RED) } }
+        // Nama wifi + kata sandi grup baru ada sesudah grup terbentuk.
+        thread {
+            repeat(30) {
+                if (mesin !== m) return@thread
+                m.infoGrup { ssid, sandi ->
+                    if (ssid.isNotEmpty()) {
+                        isiQrWifi = "WIFI:S:$ssid;T:WPA;P:$sandi;;"
+                        runOnUiThread { gambarUlang() }
+                    }
+                }
+                if (isiQrWifi.isNotEmpty()) return@thread
+                Thread.sleep(1000)
+            }
+        }
+        m.mulaiWeb(terpilih.toList(), tokenWeb)
+        catatSesiBelum("kirim", terpilih.size)
         val kabar = kabarTransfer(status, arahKirim = true)
         m.layaniPengiriman(terpilih.toList(), kodeKirim, kabar)
     }
+    private var gambarUlangQr: (() -> Unit)? = null
 
     // ---------- Terima: pindai / kode manual ----------
     private fun layarTerima() {
@@ -469,6 +594,7 @@ class MainActivity : Activity() {
         val status = label(Teks["tersambung"], 15f, false, hijau)
         akar.addView(jarak(14)); akar.addView(status)
         setContentView(gulir(akar))
+        catatSesiBelum("terima", 0)
         m.terimaBerkas(ip, kode, folder, kabarTransfer(status, arahKirim = false))
     }
 
@@ -524,6 +650,7 @@ class MainActivity : Activity() {
                 antrean?.addView(label("✓ $nama (${formatUkuran(ukuran)})", 14f, false, hijau))
             }
             override fun selesaiSemua(jumlah: Int) = runOnUiThread {
+                hapusSesiBelum(if (arahKirim) "kirim" else "terima")
                 mesin?.putuskan(); mesin = null
                 val akar = kolom()
                 akar.addView(jarak(30))
