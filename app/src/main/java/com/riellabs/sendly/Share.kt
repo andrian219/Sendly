@@ -32,7 +32,7 @@ object ShareApp {
         cc == null || cc in COSTLY
     } catch (_: Exception) { true }
     /** the line under "Send the app itself", fitted to where the phone is */
-    fun offlineLine(c: Context) = if (dataCostly(c)) "Lewat Bluetooth atau WhatsApp, atau biarkan mereka memindai kode Kirim dan mengetuk Ambil aplikasi.""
+    fun offlineLine(c: Context) = if (dataCostly(c)) "Lewat Bluetooth atau WhatsApp, atau biarkan mereka memindai kode Kirim dan mengetuk Ambil aplikasi."
         else "Lewat Bluetooth atau aplikasi chat apa pun, atau biarkan mereka memindai kode Kirim dan mengetuk Ambil aplikasi."
 
     /** send this installed app's own APK (no download needed on the other side); false if this phone can't */

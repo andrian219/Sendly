@@ -42,8 +42,8 @@ class DropService : Service() {
     override fun onCreate() {
         super.onCreate(); running = this
         getSystemService(NotificationManager::class.java).apply {
-            createNotificationChannel(NotificationChannel("drop", Lang.t(this, "Sending in progress"), NotificationManager.IMPORTANCE_LOW))
-            createNotificationChannel(NotificationChannel("offer", Lang.t(this, "Someone wants to send to you"), NotificationManager.IMPORTANCE_HIGH))
+            createNotificationChannel(NotificationChannel("drop", Lang.t(this@DropService, "Sending in progress"), NotificationManager.IMPORTANCE_LOW))
+            createNotificationChannel(NotificationChannel("offer", Lang.t(this@DropService, "Someone wants to send to you"), NotificationManager.IMPORTANCE_HIGH))
         }
     }
 
