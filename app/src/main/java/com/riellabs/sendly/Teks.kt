@@ -28,7 +28,7 @@ object Teks {
         "tema" to "Tema", "gelap" to "Gelap", "terang" to "Terang", "sistem" to "Ikuti sistem",
         "bahasa" to "Bahasa", "namaPerangkat" to "Nama perangkat",
         "folderSimpan" to "Folder simpan", "tentang" to "Tentang Sendly",
-        "tentangIsi" to "Sendly 1.02 — kirim file antar HP lewat Wi-Fi Direct, tanpa internet, tanpa iklan, tanpa akun. Penerima tanpa aplikasi bisa unduh lewat peramban, kiriman putus bisa dilanjutkan. Buatan Riel Labs.",
+        "tentangIsi" to "Sendly 1.03 — kirim file antar HP lewat Wi-Fi Direct, tanpa internet, tanpa iklan, tanpa akun. Penerima tanpa aplikasi bisa unduh lewat peramban, kiriman putus bisa dilanjutkan. Buatan Riel Labs. Sistem sambungan diadaptasi dari owo-drop (GPL-3.0) dan pola SHAREthem (Apache-2.0).",
         "izinJudul" to "Izin yang dibutuhkan",
         "izinIsi" to "Wi-Fi Direct butuh izin perangkat terdekat (di Android lama: lokasi) supaya HP bisa menemukan HP lawan. Kamera hanya untuk memindai QR. Sendly tidak melacak lokasi dan tidak mengirim data ke internet.",
         "beriIzin" to "Beri izin", "cobaLagi" to "Coba lagi",
@@ -56,6 +56,11 @@ object Teks {
         "menyambungGrup" to "Menyambung ke jaringan pengirim %s…",
         "galatGrup" to "Gagal menyambung ke jaringan pengirim. Pastikan layar QR masih terbuka di HP pengirim dan kedua HP berdekatan, lalu coba lagi.",
         "menungguGrup" to "Menyiapkan jaringan Sendly…",
+        "wifiTersambung" to "Wi-Fi tersambung (IP HP ini %s, pengirim %s). Menghubungi pengirim…",
+        "menghubungiPengirim" to "Menghubungi pengirim %s (percobaan %d dari %d)…",
+        "jabatTangan" to "Terhubung ke %s, jabat tangan…",
+        "penerimaMenghubungi" to "Penerima menghubungi dari %s…",
+        "diagnostik" to "Diagnostik: gagal di tahap %s. Alamat dicoba: %s. Galat terakhir: %s",
     )
     private val en = mapOf(
         "slogan" to "Send files without internet, without ads.",
@@ -79,7 +84,7 @@ object Teks {
         "tema" to "Theme", "gelap" to "Dark", "terang" to "Light", "sistem" to "Follow system",
         "bahasa" to "Language", "namaPerangkat" to "Device name",
         "folderSimpan" to "Save folder", "tentang" to "About Sendly",
-        "tentangIsi" to "Sendly 1.02 — send files between phones over Wi-Fi Direct, no internet, no ads, no account. Receivers without the app can download in a browser, and interrupted transfers resume. Made by Riel Labs.",
+        "tentangIsi" to "Sendly 1.03 — send files between phones over Wi-Fi Direct, no internet, no ads, no account. Receivers without the app can download in a browser, and interrupted transfers resume. Made by Riel Labs. Connection system adapted from owo-drop (GPL-3.0) and the SHAREthem pattern (Apache-2.0).",
         "izinJudul" to "Permissions needed",
         "izinIsi" to "Wi-Fi Direct needs the nearby-devices permission (location on older Android) so phones can find each other. Camera is only for scanning QR. Sendly does not track location or send data to the internet.",
         "beriIzin" to "Grant permission", "cobaLagi" to "Try again",
@@ -107,6 +112,11 @@ object Teks {
         "menyambungGrup" to "Joining the sender network %s…",
         "galatGrup" to "Could not join the sender network. Keep the QR screen open on the sender phone and the phones close together, then try again.",
         "menungguGrup" to "Preparing the Sendly network…",
+        "wifiTersambung" to "Wi-Fi connected (this phone %s, sender %s). Contacting the sender…",
+        "menghubungiPengirim" to "Contacting sender %s (attempt %d of %d)…",
+        "jabatTangan" to "Connected to %s, handshaking…",
+        "penerimaMenghubungi" to "Receiver connecting from %s…",
+        "diagnostik" to "Diagnostics: failed at stage %s. Addresses tried: %s. Last error: %s",
     )
     operator fun get(k: String): String = (if (bahasa == "en") en else id)[k] ?: id[k] ?: k
 }
