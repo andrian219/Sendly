@@ -449,7 +449,7 @@ class MainActivity : Activity() {
             isClickable = true; isFocusable = true; contentDescription = title
             background = round(if (filled) Pal.dropCard else Pal.white, 22f, if (filled) 0 else Pal.edge, 1f)
             foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33000000), null, round(Color.BLACK, 22f))
-            minimumHeight = dpi(216)
+            minimumHeight = dpi(224)
             addView(FrameLayout(context).apply {
                 background = round(if (filled) 0x33FFFFFF else Pal.paleBlue, 16f)
                 addView(Icon(context, icon, if (filled) Pal.WHITE else Pal.rust, 28), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
@@ -478,8 +478,12 @@ class MainActivity : Activity() {
         page.addView(headRow)
         val sent = (0 until rec.length()).map { rec.getJSONObject(it) }.filter { it.optString("d") == "out" }
         if (sent.isEmpty()) page.addView(col(16, 22, 16, 22).apply {
-            gravity = Gravity.CENTER_HORIZONTAL; background = round(Pal.white, 20f, Pal.edge, 1f)
-            addView(text("No files yet", 16f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER })
+            gravity = Gravity.CENTER; minimumHeight = dpi(190); background = round(Pal.white, 20f, Pal.edge, 1f)
+            addView(FrameLayout(context).apply {
+                background = round(Pal.paleBlue, 99f)
+                addView(Icon(context, "save", Pal.rust, 32), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            }, lp(dpi(72), dpi(72)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+            addView(text("No files yet", 16f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER; setPadding(0, dpi(14), 0, 0) })
             addView(text("Files you send will appear here.", 13f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(4), 0, 0) })
         }, lp(-1, -2))
         else sent.take(3).forEach { e ->
