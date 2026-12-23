@@ -402,7 +402,7 @@ class MainActivity : Activity() {
     private fun wifiOn(): Boolean {
         if (getSystemService(WifiManager::class.java).isWifiEnabled) return true
         ask("Switch Wi-Fi on", "Sendly makes its own network, so Wi-Fi just needs to be on. You don't have to connect to anything.",
-            Choice("Open Wi-Fi", true) { startActivity(Intent(Settings.Panel.ACTION_WIFI)) }, Choice("Not now"))
+            Choice("Open Wi-Fi", true) { try { startActivity(Intent(if (Build.VERSION.SDK_INT >= 29) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS)) } catch (_: Exception) {} }, Choice("Not now"))
         return false
     }
 
@@ -599,16 +599,16 @@ class MainActivity : Activity() {
             qrCard.addView(ImageView(this).apply { setImageBitmap(qr(code)); background = round(Pal.WHITE, 18f, Pal.orange, 3f); setPadding(dpi(8), dpi(8), dpi(8), dpi(8))
                 contentDescription = if (step2) "Code that opens the receive page" else "Code to join the Sendly network" }, lp(dpi(212), dpi(212)))
             qrCard.addView(text(if (step2) "Step 2: open the receive page" else if (catching) "Scan to send to me" else "Scan to receive", 20f, Pal.navy, HEAD).apply { gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, 0) })
-            qrCard.addView(text(if (step2) "Or type ${net.url.removePrefix("http://")} in the browser" else "Network: ${net.ssid}\nPassword: ${net.pass}", 13f, Pal.ink2).apply { gravity = Gravity.CENTER; setTextIsSelectable(true) })
+            qrCard.addView(text(if (step2) (if (Lang.id(this)) "Atau ketik ${net.url.removePrefix("http://")} pada peramban" else "Or type ${net.url.removePrefix("http://")} in the browser") else if (Lang.id(this)) "Jaringan: ${net.ssid}\nKata sandi: ${net.pass}" else "Network: ${net.ssid}\nPassword: ${net.pass}", 13f, Pal.ink2).apply { gravity = Gravity.CENTER; setTextIsSelectable(true) })
             if (step2) qrCard.addView(text("Phone asks \"stay connected?\" Tap Yes. Browser says \"not secure\"? Tap Continue to site. It's just the phone next to you, no internet involved.", 12f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(6), 0, 0) })
             if (!step2) { val old = Host.oldPhones(this)
                 qrCard.addView(text(if (old) "Old-phone mode on: 2.4 GHz, slower but compatible with older phones. Back to 5 GHz ›" else "Friend's phone can't see the network? Try old-phone mode (2.4 GHz) ›", 13f, Pal.rust, MED).apply {
                     gravity = Gravity.CENTER; setPadding(0, dpi(8), 0, 0); isClickable = true
-                    setOnClickListener { if (Hub.xfers.any { it.state == "go" }) say("A transfer is in progress. Please switch after it completes.") else { Host.setOldPhones(this@MainActivity, !old); DropService.running?.reopen(); refresh() } } }) }
+                    setOnClickListener { if (Hub.xfers.any { it.state == "go" }) say("A transfer is in progress. Please make this change after the transfer is complete.") else { Host.setOldPhones(this@MainActivity, !old); DropService.running?.reopen(); refresh() } } }) }
             if (!step2) qrCard.addView(text("Laptop on the same Wi-Fi? Send without switching networks ›", 13f, Pal.rust, MED).apply {
                 gravity = Gravity.CENTER; setPadding(0, dpi(8), 0, 0); isClickable = true
                 setOnClickListener { when {
-                    Hub.xfers.any { it.state == "go" } -> say("A transfer is in progress. Please switch after it completes.")
+                    Hub.xfers.any { it.state == "go" } -> say("A transfer is in progress. Please make this change after the transfer is complete.")
                     DropService.running?.sameWifi(true) != true -> say("Connect this phone to the laptop's Wi-Fi first, then tap this again.")
                     else -> refresh() } } })
             val tips = row().apply { setPadding(0, dpi(14), 0, 0) }
@@ -619,10 +619,20 @@ class MainActivity : Activity() {
         }
         d.addView(qrCard, lp(-1, -2).apply { topMargin = dpi(14) })
         d.addView(speedCard(net), lp(-1, -2).apply { topMargin = dpi(12) })
+        if (lan == null && NetUtil.lanIp() != null) {
+            val bc = card(Pal.glass).apply { setPadding(dpi(16), dpi(12), dpi(16), dpi(12)) }
+            bc.addView(text(if (net.freq >= 4900) "Sendly network frequency: 5 GHz (faster)" else if (net.freq > 0) "Sendly network frequency: 2.4 GHz (slower)" else "Sendly network frequency: not reported by this device", 14f, Pal.navy, MED))
+            bc.addView(text("Your home Wi-Fi is still connected to this device, so both networks share the radio and transfer speed may drop. Disconnect from your home Wi-Fi during the transfer for the fastest speed. You may need to reconnect afterwards.", 13f, Pal.ink2).apply { setPadding(0, dpi(6), 0, 0); setLineSpacing(0f, 1.25f) })
+            bc.addView(pill("Disconnect from home Wi-Fi", Pal.WHITE, Pal.dropCard) {
+                if (Hub.xfers.any { it.state == "go" }) say("A transfer is in progress. Please make this change after the transfer is complete.")
+                else try { startActivity(android.content.Intent(android.provider.Settings.Panel.ACTION_WIFI)) } catch (_: Exception) { say("Please open Wi-Fi settings, disconnect from your home Wi-Fi, then return here.") }
+            }, lp(-1, dpi(46)).apply { topMargin = dpi(10) })
+            d.addView(bc, lp(-1, -2).apply { topMargin = dpi(12) })
+        }
         val xs = Hub.xfers.filter { !catching || it.incoming }.reversed()
         val list = card(Pal.glass).apply { setPadding(dpi(16), dpi(12), dpi(16), dpi(6)) }
         if (xs.isEmpty() && !catching) {
-            list.addView(text("${Hub.items.size} ${if (Hub.items.size == 1) "file" else "files"} ready · ${mb(Hub.items.sumOf { it.size.coerceAtLeast(0) })}", 15f, Pal.navy, MED))
+            list.addView(text(if (Lang.id(this)) "${Hub.items.size} file siap · ${mb(Hub.items.sumOf { it.size.coerceAtLeast(0) })}" else "${Hub.items.size} ${if (Hub.items.size == 1) "file" else "files"} ready · ${mb(Hub.items.sumOf { it.size.coerceAtLeast(0) })}", 15f, Pal.navy, MED))
             Hub.items.take(4).forEach { list.addView(text("• " + it.name, 13f, Pal.ink2).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE }) }
             if (Hub.items.size > 4) list.addView(text("…and ${Hub.items.size - 4} more", 13f, Pal.ink2))
             list.addView(pill("Add more files", Pal.navy, Pal.white) { pick("drop") }, lp(-1, dpi(44)).apply { topMargin = dpi(10); bottomMargin = dpi(8) })
@@ -642,7 +652,7 @@ class MainActivity : Activity() {
         card.addView(text("The laptop keeps its internet. Browser says \"not secure\"? It's only this phone, on your own Wi-Fi. Only someone with this exact link gets in.", 12f, Pal.ink2).apply { gravity = Gravity.CENTER; setPadding(0, dpi(10), 0, 0) })
         card.addView(text("Back to phone-to-phone (scan a code) ›", 13f, Pal.rust, MED).apply {
             gravity = Gravity.CENTER; setPadding(0, dpi(12), 0, dpi(2)); isClickable = true
-            setOnClickListener { if (Hub.xfers.any { it.state == "go" }) say("A transfer is in progress. Please switch after it completes.") else { DropService.running?.sameWifi(false); refresh() } } })
+            setOnClickListener { if (Hub.xfers.any { it.state == "go" }) say("A transfer is in progress. Please make this change after the transfer is complete.") else { DropService.running?.sameWifi(false); refresh() } } })
     }
 
     // ------------------------------------------------------------------ Party Drop
@@ -736,7 +746,7 @@ class MainActivity : Activity() {
         val left = col(0, 0, 0, 0)
         left.addView(text(Meter.rate(if (after) Meter.average else sp), 27f, Pal.WHITE, DISPLAY))
         val done = xs.sumOf { it.done }; val total = xs.sumOf { it.size.coerceAtLeast(0) }
-        left.addView(text(if (xs.isEmpty()) "Waiting for the first recipient" else "${if (peers > 0) "$peers moving · " else if (after) "Average · " else ""}${mb(done)} of ${mb(total)}", 13f, 0xCCFFFFFF.toInt()))
+        left.addView(text(if (xs.isEmpty()) "Waiting for the first transfer" else if (Lang.id(this)) "${if (peers > 0) "$peers aktif · " else if (after) "Kecepatan rata-rata · " else ""}${mb(done)} dari ${mb(total)}" else "${if (peers > 0) "$peers active · " else if (after) "Average speed · " else ""}${mb(done)} of ${mb(total)}", 13f, 0xCCFFFFFF.toInt()))
         c.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
         if (net != null) c.addView(text(if (Hub.lanKey != null) "Your Wi-Fi" else if (net.freq >= 4900) "5 GHz" else "2.4 GHz", 12f, Pal.navy, MED).apply { background = round(Pal.white, 99f); setPadding(dpi(10), dpi(5), dpi(10), dpi(5)) })
         return c
@@ -950,7 +960,7 @@ class MainActivity : Activity() {
     private fun dpi(v: Int) = (this as android.content.Context).dpi(v)
     private fun col(l: Int, t: Int, r: Int, b: Int) = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(l), dpi(t), dpi(r), dpi(b)) }
     private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-    private fun card(bg: Int) = col(0, 0, 0, 0).apply { background = round(bg, 26f) }
+    private fun card(bg: Int) = col(0, 0, 0, 0).apply { background = round(bg, 26f, Pal.edge, 1f) }
     private fun text(s: String, sp: Float, color: Int, tf: android.graphics.Typeface? = null) = TextView(this).apply {
         text = Lang.t(this@MainActivity, s); textSize = sp; setTextColor(color); tf?.let { typeface = it }
     }
