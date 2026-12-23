@@ -12,6 +12,7 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import java.io.BufferedOutputStream
 import java.io.OutputStream
 
 object Saver {
@@ -60,7 +61,7 @@ object Saver {
             @Suppress("DEPRECATION") val dirF = java.io.File(Environment.getExternalStoragePublicDirectory(root), folder).apply { mkdirs() }
             var f = java.io.File(dirF, name); var k = 2
             while (f.exists()) { val dot = name.lastIndexOf('.'); f = java.io.File(dirF, if (dot > 0) name.substring(0, dot) + " ($k)" + name.substring(dot) else "$name ($k)"); k++ }
-            return Triple(Uri.fromFile(f), java.io.FileOutputStream(f), mime)
+            return Triple(Uri.fromFile(f), BufferedOutputStream(java.io.FileOutputStream(f), 256 * 1024), mime)
         }
         val (coll, dir) = when {
             toGallery && mime.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI to Environment.DIRECTORY_PICTURES
@@ -75,7 +76,7 @@ object Saver {
         }
         val u = c.contentResolver.insert(coll, v) ?: throw IllegalStateException("phone storage said no")
         val o = c.contentResolver.openOutputStream(u) ?: throw IllegalStateException("phone storage said no")
-        return Triple(u, o, mime)
+        return Triple(u, BufferedOutputStream(o, 256 * 1024), mime)
     }
 
     /** a new file in the picked folder; party albums still get their own sub-folder ("Sendly/Party" → "Party") */
@@ -85,7 +86,7 @@ object Saver {
         folder.removePrefix("Sendly").trim('/').split('/').filter { it.isNotBlank() }.forEach { sub -> dir = childDir(c, t, dir, sub) }
         val u = DocumentsContract.createDocument(cr, dir, mime, name) ?: throw IllegalStateException("folder said no")
         val o = cr.openOutputStream(u) ?: throw IllegalStateException("folder said no")
-        return Triple(u, o, mime)
+        return Triple(u, BufferedOutputStream(o, 256 * 1024), mime)
     }
     private fun childDir(c: Context, t: Uri, parent: Uri, sub: String): Uri {
         val cr = c.contentResolver
