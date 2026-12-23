@@ -34,7 +34,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
 
     fun start(ip: String, port: Int = NetUtil.PORT) {
         stop()
-        val s = ServerSocket(port, 50, InetAddress.getByName(ip)).apply { reuseAddress = true }
+        val s = ServerSocket().apply { reuseAddress = true; bind(java.net.InetSocketAddress(InetAddress.getByName(ip), port), 50) }
         sock = s
         thread(name = "drop-server") {
             while (!s.isClosed) { val k = try { s.accept() } catch (_: Exception) { break }; thread { try { handle(k) } catch (_: Exception) {} finally { try { k.close() } catch (_: Exception) {} } } }
@@ -67,7 +67,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
 
     private fun handle(k: Socket) {
         k.soTimeout = 30000
-        val inp = BufferedInputStream(k.getInputStream(), 64 * 1024)
+        val inp = BufferedInputStream(k.getInputStream(), 256 * 1024)
         val line = readLine(inp) ?: return
         val hdr = HashMap<String, String>()
         while (true) { val h = readLine(inp) ?: return; if (h.isEmpty()) break
@@ -166,7 +166,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
     }
 
     private fun pump(fin: InputStream, out: OutputStream, x: Hub.Xfer?, limit: Long = Long.MAX_VALUE): Long {
-        val buf = ByteArray(256 * 1024); var n = 0L
+        val buf = ByteArray(1024 * 1024); var n = 0L
         while (n < limit) {
             val r = fin.read(buf, 0, minOf(buf.size.toLong(), limit - n).toInt()); if (r < 0) break
             out.write(buf, 0, r); n += r
@@ -227,6 +227,7 @@ class Server(private val c: Context, private val onOffer: (Hub.Offer) -> Unit, p
         if (o.state != "yes") return text(out, 403, "text/plain", "not accepted")
         val (name, size) = o.files.getOrNull(rest.substringAfter('/').toIntOrNull() ?: -1) ?: return text(out, 404, "text/plain", "no such file")
         val len = hdr["content-length"]?.toLongOrNull() ?: return text(out, 411, "text/plain", "length needed")
+        if (size >= 0 && len != size) return text(out, 400, "text/plain", "size mismatch")
         if (hdr["expect"]?.equals("100-continue", true) == true) { out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray()); out.flush() }
         val x = Hub.Xfer(name, if (size >= 0) size else len, o.from, true).also { Hub.xfers += it; Hub.changed() }
         val party = Hub.mode == "party" && !inbox
