@@ -59,13 +59,17 @@ class Host(private val c: Context) {
         val ssid = "DIRECT-" + ab.random() + ab.random() + "-Sendly $name"
         val pass = (1..10).map { "abcdefghjkmnpqrstuvwxyz23456789".random() }.joinToString("")
         fun create(band: Int, triesLeft: Int) {
+            if (stopped) return
             val cfg = WifiP2pConfig.Builder().setNetworkName(ssid).setPassphrase(pass).setGroupOperatingBand(band).build()
             m.createGroup(ch, cfg, object : WifiP2pManager.ActionListener {
                 override fun onSuccess() { h.postDelayed({ info(ssid, pass, 8, done) }, 700) }
                 override fun onFailure(reason: Int) {
                     if (stopped) return
                     when {
-                        band != WifiP2pConfig.GROUP_OWNER_BAND_AUTO -> create(WifiP2pConfig.GROUP_OWNER_BAND_AUTO, 2)
+                        // 5 GHz first, twice: a busy radio (home Wi-Fi still on) often refuses once, then accepts.
+                        // Only after that fall back to AUTO, which may land on slow 2.4 GHz.
+                        band != WifiP2pConfig.GROUP_OWNER_BAND_AUTO && triesLeft > 0 -> { m.removeGroup(ch, null); h.postDelayed({ create(band, triesLeft - 1) }, 1500) }
+                        band == WifiP2pConfig.GROUP_OWNER_BAND_5GHZ -> { m.removeGroup(ch, null); h.postDelayed({ create(WifiP2pConfig.GROUP_OWNER_BAND_AUTO, 2) }, 1500) }
                         triesLeft > 0 -> { m.removeGroup(ch, null); h.postDelayed({ create(band, triesLeft - 1) }, 1500) }
                         else -> done(null, if (reason == WifiP2pManager.BUSY) "Wi-Fi is busy. Is the phone's hotspot on? Turn it off and try again."
                             else "Couldn't open the Sendly network (code $reason). Is Wi-Fi switched on?")
@@ -81,7 +85,7 @@ class Host(private val c: Context) {
             }) }, 600)
             return
         }
-        h.postDelayed({ if (!stopped) create(if (oldPhones(c)) WifiP2pConfig.GROUP_OWNER_BAND_2GHZ else WifiP2pConfig.GROUP_OWNER_BAND_5GHZ, 1) }, 600)
+        h.postDelayed({ if (!stopped) create(if (oldPhones(c)) WifiP2pConfig.GROUP_OWNER_BAND_2GHZ else WifiP2pConfig.GROUP_OWNER_BAND_5GHZ, 2) }, 600)
     }
 
     private fun info(ssid: String, pass: String, tries: Int, done: (Hub.Net?, String?) -> Unit) {
@@ -115,12 +119,21 @@ class Join(private val c: Context) {
         var finished = false
         fun end(ok: Boolean, why: String?) { if (!finished) { finished = true; done(ok, why) } }
         if (Build.VERSION.SDK_INT < 29) { legacyJoin(ssid, pass, ::end); return }   // Android 8-9: sambung wifi grup cara lama
+        // Speed first: join as ordinary Wi-Fi through Android's official permission dialog.
+        // The home Wi-Fi drops while receiving (full radio for the transfer) and returns afterwards.
+        // Wi-Fi Direct client mode keeps home Wi-Fi on and shares the radio, so it is only the fallback.
+        plain(ssid, pass) { ok, why -> if (ok) end(true, null) else if (!over) p2pJoin(ssid, pass, ::end) else end(false, why) }
+    }
+
+    private fun p2pJoin(ssid: String, pass: String, end: (Boolean, String?) -> Unit) {
+        var finished = false
+        fun end2(ok: Boolean, why: String?) { if (!finished) { finished = true; end(ok, why) } }
         val cfg = WifiP2pConfig.Builder().setNetworkName(ssid).setPassphrase(pass).build()
         m.cancelConnect(ch, null); m.removeGroup(ch, null)
         h.postDelayed({
             m.connect(ch, cfg, object : WifiP2pManager.ActionListener {
                 override fun onSuccess() { log("p2p connect accepted") }
-                override fun onFailure(reason: Int) { log("p2p connect failed $reason"); if (!over) plain(ssid, pass, ::end) }
+                override fun onFailure(reason: Int) { log("p2p connect failed $reason"); if (!over) end2(false, "Tidak dapat menyambung ke pengirim. Dekatkan kedua perangkat, lalu pindai lagi.") }
             })
             val start = System.currentTimeMillis()
             fun poll() {
@@ -129,10 +142,10 @@ class Join(private val c: Context) {
                     val ok = reachable(null); log("p2p reach $ok")
                     h.post {
                         when {
-                            ok -> end(true, null)
+                            ok -> end2(true, null)
                             System.currentTimeMillis() - start > 16000 -> {   // leave the half-joined Wi-Fi Direct group first: two links on 192.168.49.x
                                 m.cancelConnect(ch, null); m.removeGroup(ch, null)   //  (Android 16 keeps a dead p2p0) and nothing gets through
-                                h.postDelayed({ plain(ssid, pass, ::end) }, 1500) }
+                                h.postDelayed({ end2(false, "Tidak dapat menyambung ke pengirim. Dekatkan kedua perangkat, lalu pindai lagi.") }, 1500) }
                             else -> h.postDelayed({ poll() }, 900)
                         }
                     }
@@ -151,13 +164,14 @@ class Join(private val c: Context) {
         plainTried = true
         val wm = c.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
         val asked = System.currentTimeMillis()
-        try { wm.startScan() } catch (_: Exception) {}
+        val scanStarted = try { wm.startScan() } catch (_: Exception) { false }
+        if (!scanStarted) { plainJoin(ssid, pass, end); return }
         h.postDelayed({
             if (over) return@postDelayed
             val res = try { wm.scanResults } catch (_: Exception) { null }.orEmpty()
             val now = android.os.SystemClock.elapsedRealtime()
             val fresh = res.filter { now - it.timestamp / 1000 < 30000 }   // seen in the last 30 s
-            val seen = res.any { it.SSID == ssid || (Build.VERSION.SDK_INT >= 33 && it.wifiSsid?.toString()?.trim('"') == ssid) }
+            val seen = fresh.any { it.SSID == ssid || (Build.VERSION.SDK_INT >= 33 && it.wifiSsid?.toString()?.trim('"') == ssid) }
             log("scan ${res.size} results, ${fresh.size} fresh, drop seen $seen (${System.currentTimeMillis() - asked} ms)")
             if (!seen && fresh.size >= 2) end(false, "Can't find the sender. Is Sendly still open on the other phone? Move closer and scan again.")
             else plainJoin(ssid, pass, end)
@@ -170,9 +184,16 @@ class Join(private val c: Context) {
         val spec = WifiNetworkSpecifier.Builder().setSsid(ssid).setWpa2Passphrase(pass).build()
         val req = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).setNetworkSpecifier(spec).build()
+        var plainDone = false
+        fun fail(why: String) { if (plainDone) return; plainDone = true
+            cb?.let { try { cm.unregisterNetworkCallback(it) } catch (_: Exception) {} }; cb = null; end(false, why) }
         val k = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(n: Network) { log("plain available ${cm.getLinkProperties(n)?.linkAddresses}"); Thread { val t0 = System.currentTimeMillis(); var ok = reachable(n); while (!ok && !over && System.currentTimeMillis() - t0 < 15000) { Thread.sleep(1000); ok = reachable(n) }; h.post { if (ok) { network = n; end(true, null) } else end(false, "Joined, but the sender didn't answer.") } }.start() }
-            override fun onUnavailable() { log("plain unavailable"); h.post { end(false, "Couldn't join the sender. Move closer and scan again.") } }
+            override fun onAvailable(n: Network) { network = n; if (plainDone) return
+                log("plain available ${cm.getLinkProperties(n)?.linkAddresses}")
+                Thread { val t0 = System.currentTimeMillis(); var ok = reachable(n)
+                    while (!ok && !over && System.currentTimeMillis() - t0 < 15000) { Thread.sleep(1000); ok = reachable(n) }
+                    h.post { if (plainDone) return@post; if (ok) { plainDone = true; network = n; end(true, null) } else fail("Joined, but the sender didn't answer.") } }.start() }
+            override fun onUnavailable() { log("plain unavailable"); h.post { fail("Couldn't join the sender. Move closer and scan again.") } }
         }
         cb = k
         cm.requestNetwork(req, k)   // no timeout of ours: cutting Android off makes it show "the application cancelled"
