@@ -41,7 +41,7 @@ object Catcher {
                     if (x.done > 0 && code == 200) throw IllegalStateException("no resume")   // started over: can't append safely
                     if (code != 200 && code != 206) throw IllegalStateException("http $code")
                     h.inputStream.use { s ->
-                        val buf = ByteArray(256 * 1024)
+                        val buf = ByteArray(1024 * 1024)
                         while (!stop()) { val r = s.read(buf); if (r < 0) break; o.write(buf, 0, r); x.done += r; Hub.changed() }
                     }
                     h.disconnect()
@@ -74,7 +74,7 @@ object Catcher {
                 c.contentResolver.openFileDescriptor(it.uri, "r")!!.use { p ->
                     val len = if (it.size >= 0) it.size else p.statSize
                     val q = NetUtil.open(net, "$base/up/$id/$i").apply { requestMethod = "PUT"; doOutput = true; setFixedLengthStreamingMode(len); setRequestProperty("User-Agent", ua(c)) }
-                    java.io.FileInputStream(p.fileDescriptor).use { s -> q.outputStream.use { o -> val buf = ByteArray(256 * 1024)
+                    java.io.FileInputStream(p.fileDescriptor).use { s -> q.outputStream.use { o -> val buf = ByteArray(1024 * 1024)
                         while (!stop()) { val r = s.read(buf); if (r < 0) break; o.write(buf, 0, r); x.done += r; Hub.changed() } } }
                     if (q.responseCode == 200) { x.state = "ok"; ok++ } else x.state = "fail"
                     q.disconnect()
@@ -157,7 +157,7 @@ object Catcher {
                 pfd.use { p ->
                     val len = if (it.size >= 0) it.size else p.statSize
                     val q = NetUtil.open(net, "$base/up/$id/$i").apply { requestMethod = "PUT"; doOutput = true; setFixedLengthStreamingMode(len); setRequestProperty("User-Agent", ua(c)) }
-                    java.io.FileInputStream(p.fileDescriptor).use { s -> q.outputStream.use { o -> val buf = ByteArray(256 * 1024)
+                    java.io.FileInputStream(p.fileDescriptor).use { s -> q.outputStream.use { o -> val buf = ByteArray(1024 * 1024)
                         while (!stop()) { val r = s.read(buf); if (r < 0) break; o.write(buf, 0, r); x.done += r; Hub.changed() } } }
                     if (q.responseCode == 200) { x.state = "ok"; ok++ } else x.state = "fail"
                     q.disconnect()
