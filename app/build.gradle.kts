@@ -6,8 +6,8 @@ android {
         applicationId = "com.riellabs.sendly"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.09"
+        versionCode = 11
+        versionName = "1.10"
         ndk { abiFilters += "arm64-v8a" }
     }
     signingConfigs { create("tetap") {
