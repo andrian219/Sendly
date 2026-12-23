@@ -133,7 +133,7 @@ object Kit {
         val ready = Updater.ready(a, r)
         gravity = Gravity.CENTER_VERTICAL; setPadding(a.dpi(16), a.dpi(12), a.dpi(14), a.dpi(12))
         background = ripple(shape(Pal.white, a.dp(99f)), a.dp(99f))
-        addView(a.label("✦ Sendly ${r.version} " + (if (ready) "is ready to install" else "is out"), 14f, Pal.navy, HEAD), lin(0, WRAP, 1f))
+        addView(a.label("✦ Sendly ${r.version} " + Lang.t(a, if (ready) "is ready to install" else "is available"), 14f, Pal.navy, HEAD), lin(0, WRAP, 1f))
         addView(a.label(if (ready) "Install →" else "Update →", 14f, Pal.rust, HEAD))
         setOnClickListener { go() }
     }
