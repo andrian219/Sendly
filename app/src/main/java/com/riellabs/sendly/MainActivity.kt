@@ -449,14 +449,16 @@ class MainActivity : Activity() {
             isClickable = true; isFocusable = true; contentDescription = title
             background = round(if (filled) Pal.dropCard else Pal.white, 22f, if (filled) 0 else Pal.edge, 1f)
             foreground = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x33000000), null, round(Color.BLACK, 22f))
-            minimumHeight = dpi(190)
+            minimumHeight = dpi(216)
             addView(FrameLayout(context).apply {
                 background = round(if (filled) 0x33FFFFFF else Pal.paleBlue, 16f)
                 addView(Icon(context, icon, if (filled) Pal.WHITE else Pal.rust, 28), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
             }, lp(dpi(52), dpi(52)))
             addView(text(title, 20f, if (filled) Pal.WHITE else Pal.navy, HEAD).apply { setPadding(0, dpi(12), 0, 0) })
             addView(text(sub, 12.5f, if (filled) 0xDDFFFFFF.toInt() else Pal.ink2))
-            addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
+            // Tinggi kartu mengikuti isi: spacer berbobot di sini meregang mengisi sisa
+            // tinggi halaman (fillViewport), mendorong Terakhir dikirim dan menu bawah hilang.
+            addView(View(context), LinearLayout.LayoutParams(1, dpi(6)))
             addView(text(if (filled) "Start sending" else "Start receiving", 13f, if (filled) Pal.rust else Pal.navy, HEAD).apply {
                 gravity = Gravity.CENTER; setPadding(dpi(12), dpi(9), dpi(12), dpi(9))
                 background = round(if (filled) Pal.WHITE else Pal.white, 99f, if (filled) 0 else Pal.edge, 1f)
