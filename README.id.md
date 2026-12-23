@@ -15,6 +15,16 @@
 
 Sendly adalah aplikasi kirim file seperti SHAREit dan ShareMe, tanpa iklan. Pengirim memilih file, menampilkan kode QR, penerima memindainya, dan file berpindah langsung antar kedua HP lewat Wi-Fi Direct — cepat, luring, dan privat.
 
+## Tampilan Aplikasi
+
+<p align="center">
+  <img src="docs/tampilan-beranda.jpg" alt="Beranda Sendly" width="720">
+</p>
+
+<p align="center">
+  <em>Beranda.</em>
+</p>
+
 ## Fitur
 
 - Kirim file, foto, video, dan aplikasi terpasang (APK)
