@@ -224,7 +224,9 @@ object Lang {
         "Scan to receive" to "Pindai untuk menerima", "Decline" to "Tolak",
         "With Sendly" to "Dengan Sendly", "Tap Receive, then scan the code." to "Ketuk Terima, lalu pindai kodenya.",
         "Waiting for the first recipient" to "Menunggu penerima pertama",
-        "Start sending" to "Mulai Kirim", "Start receiving" to "Mulai Terima",
+        "Start sending" to "Mulai kirim", "Start receiving" to "Mulai terima",
+        "is ready to install" to "siap dipasang", "is available" to "telah tersedia",
+        "Install \u2192" to "Pasang \u2192", "Update \u2192" to "Perbarui \u2192",
         "No files yet" to "Belum ada file",
         "Files you send will appear here." to "File yang Anda kirim akan muncul di sini.",
     )
