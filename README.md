@@ -15,6 +15,16 @@ English | [Bahasa Indonesia](README.id.md)
 
 Sendly is a file-sharing app in the spirit of SHAREit and ShareMe, without the ads. The sender picks files, shows a QR code, the receiver scans it, and the files travel directly between the two phones over Wi-Fi Direct — fast, offline, and private.
 
+## App Screenshots
+
+<p align="center">
+  <img src="docs/tampilan-beranda.jpg" alt="Sendly home" width="720">
+</p>
+
+<p align="center">
+  <em>Home.</em>
+</p>
+
 ## Features
 
 - Send files, photos, videos, and installed apps (APK)
